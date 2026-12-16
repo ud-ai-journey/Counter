@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job sheet</title>
+<style>
+  body { margin: 0; font: 15px/1.45 -apple-system, system-ui, sans-serif; color: #241a20; }
+  .page { max-width: 720px; margin: 0 auto; padding: 16px; }
+  h1 { margin: 0; font-size: 22px; } .muted { color: #6f6169; }
+  .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid #241a20; padding-bottom: 8px; }
+  .big { font-size: 26px; font-weight: 700; }
+  .job { border: 1px solid #bbb; border-radius: 8px; padding: 10px 12px; margin-top: 12px; break-inside: avoid; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px; margin-top: 8px; }
+  .grid div { border-bottom: 1px dotted #999; display: flex; justify-content: space-between; padding: 3px 0; }
+  .note { margin-top: 12px; padding: 8px 10px; background: #fff7d6; border-radius: 6px; }
+  button { padding: 10px 16px; font-size: 15px; margin-top: 14px; }
+  @media print { button { display: none; } .page { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="page" id="page">Loading…</div>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const d = (x) => (x ? new Date(x + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const id = new URLSearchParams(location.search).get('id');
+// Prices are left off on purpose: this sheet goes to the tailor.
+fetch('/api/orders/' + encodeURIComponent(id)).then(async (r) => {
+  const o = await r.json();
+  if (!r.ok) throw new Error(o.error);
+  const jobs = o.lines.map((l) => {
+    const m = Object.entries(l.measurements);
+    return `<div class="job"><strong>${esc(l.garment)}</strong> · ${esc(l.kind)} · qty ${l.qty}
+      ${l.descr ? `<div>${esc(l.descr)}</div>` : ''}
+      ${m.length ? `<div class="grid">${m.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}"</strong></div>`).join('')}</div>` : '<div class="muted">No measurements taken</div>'}</div>`;
+  }).join('');
+  document.getElementById('page').innerHTML = `
+    <div class="top"><div><div class="big">${esc(o.order_no)}</div><div>${esc(o.customer_name || 'Customer')}</div></div>
+      <div style="text-align:right"><div><strong>Deliver by ${esc(d(o.due_date))}</strong></div>
+      ${o.trial_date ? `<div>Trial: ${esc(d(o.trial_date))}</div>` : ''}<div class="muted">Fabric: ${o.material === 'shop' ? "from the shop" : "customer's own"}</div>
+      ${o.tailor ? `<div>Tailor: ${esc(o.tailor)}</div>` : ''}</div></div>
+    ${jobs}${o.notes ? `<div class="note"><strong>Notes:</strong> ${esc(o.notes)}</div>` : ''}
+    <button onclick="print()">Print</button>`;
+}).catch((e) => { document.getElementById('page').textContent = e.message; });
+</script>
+</body>
+</html>

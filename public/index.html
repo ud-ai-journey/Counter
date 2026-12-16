@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#7a1f4d">
+<title>Boutique Billing</title>
+<style>
+  :root { --ink:#241a20; --muted:#6f6169; --brand:#7a1f4d; --line:#e6dde2; --bg:#fbf8f9; --ok:#17794a; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 -apple-system, system-ui, sans-serif; color:var(--ink); background:var(--bg); padding-bottom:84px; }
+  header { background:var(--brand); color:#fff; padding:calc(12px + env(safe-area-inset-top)) 16px 12px; font-weight:600; }
+  main { padding:16px; max-width:640px; margin:0 auto; }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:#fff; border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+  nav button { flex:1; border:0; background:none; padding:14px 2px; font:inherit; font-size:13px; color:var(--muted); }
+  nav button.on { color:var(--brand); font-weight:600; }
+  h2 { margin:0 0 12px; font-size:20px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:12px 0 4px; }
+  input, select { width:100%; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  button.primary { background:var(--brand); color:#fff; border:0; border-radius:10px; padding:13px 16px; font:inherit; font-weight:600; width:100%; margin-top:16px; }
+  button.ghost { background:#fff; color:var(--brand); border:1px solid var(--brand); border-radius:10px; padding:9px 12px; font:inherit; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:10px 0; }
+  .row { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .muted { color:var(--muted); font-size:14px; }
+  .price { font-weight:700; font-size:20px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  .chips button { padding:8px 12px; }
+  table.t { width:100%; border-collapse:collapse; font-size:13px; margin-top:6px; }
+  table.t th, table.t td { padding:5px 3px; text-align:right; border-bottom:1px solid var(--line); }
+  table.t th:first-child, table.t td:first-child { text-align:left; } table.t th { color:var(--muted); font-weight:500; font-size:12px; }
+  table.t tr.tot td { font-weight:700; border-top:2px solid var(--ink); }
+  .bar { height:10px; background:var(--brand); border-radius:5px; min-width:2px; }
+  .big { font-size:28px; font-weight:700; }
+  details summary { cursor:pointer; color:var(--brand); padding:6px 0; }
+  button.ghost.on { background:var(--brand); color:#fff; }
+  .tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:#f3e8ee; color:var(--brand); }
+  .low { color:var(--bad); } .good { color:var(--ok); }
+  .msg { padding:10px 12px; border-radius:10px; margin:10px 0; background:#fdecea; color:var(--bad); }
+  .msg.ok { background:#e7f5ee; color:var(--ok); }
+  video { width:100%; border-radius:12px; background:#000; aspect-ratio:4/3; object-fit:cover; }
+  .var { border-top:1px solid var(--line); margin-top:10px; padding-top:4px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>Boutique Billing</header>
+<main>
+  <section id="bill">
+    <div class="row"><h2 style="margin:0">Bill</h2><button class="ghost" id="goReturns">Return / exchange</button></div>
+    <video id="video" playsinline muted hidden></video>
+    <button class="primary" id="camBtn" style="margin-top:12px">Open camera to scan</button>
+    <label for="code">Or type / scan with a scanner, then Enter</label>
+    <input id="code" inputmode="numeric" autocomplete="off" placeholder="Barcode number">
+    <div id="scanMsg"></div>
+    <div id="cart"></div>
+    <div id="checkout" hidden>
+      <label>Discount (₹)</label><input id="disc" inputmode="decimal" placeholder="0">
+      <div class="grid2">
+        <div><label>Customer mobile</label><input id="mobile" inputmode="numeric" maxlength="14" placeholder="10 digits"></div>
+        <div><label>Name</label><input id="cname"></div>
+      </div>
+      <div id="cInfo" class="muted"></div>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="inter" style="width:auto"> Customer is in another state (IGST)</label>
+      <h2 style="margin-top:16px">Payment</h2>
+      <div class="grid2">
+        <div><label>Cash</label><input id="payCash" inputmode="decimal"></div>
+        <div><label>UPI</label><input id="payUpi" inputmode="decimal"></div>
+        <div><label>Card</label><input id="payCard" inputmode="decimal"></div>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="ghost" data-full="payCash">All cash</button><button class="ghost" data-full="payUpi">All UPI</button><button class="ghost" data-full="payCard">All card</button></div>
+      <div id="totals"></div>
+      <div id="billMsg"></div>
+      <button class="primary" id="saveBill">Save bill</button>
+    </div>
+    <div id="done"></div>
+  </section>
+
+  <section id="stock" hidden>
+    <div class="row"><h2 style="margin:0">Stock</h2><button class="ghost" id="newProduct">+ New product</button></div>
+    <input id="q" style="margin-top:12px" type="search" placeholder="Search name, colour, size, barcode">
+    <div id="list"></div>
+    <button class="primary" id="printSel">Print labels for selected</button>
+  </section>
+
+  <section id="add" hidden>
+    <h2>Add product</h2>
+    <div id="addMsg"></div>
+    <label>Product name</label><input id="pName" placeholder="e.g. Cotton kurti">
+    <label>Category</label><input id="pCat" placeholder="e.g. Kurti, Saree, Blouse">
+    <div class="grid2">
+      <div><label>HSN code</label><input id="pHsn" inputmode="numeric"></div>
+      <div><label>GST %</label><input id="pGst" inputmode="decimal" value="5"></div>
+    </div>
+    <label>How is it sold?</label>
+    <select id="pKind">
+      <option value="variant">Many pieces per size/colour (kurtis, blouses)</option>
+      <option value="piece">Each piece is unique (most sarees)</option>
+    </select>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="pNoStock" style="width:auto"> Stock arrives on a supplier bill (don't count it yet)</label>
+    <div id="vars"></div>
+    <button class="ghost" id="addVar" style="margin-top:12px">+ Add another size / colour</button>
+    <button class="primary" id="save">Save and make barcodes</button>
+  </section>
+  <section id="buy" hidden>
+    <h2>Receive supplier bill</h2>
+    <div id="buyMsg"></div>
+    <label>Supplier</label>
+    <select id="bSupplier"></select>
+    <button class="ghost" id="newSupBtn" style="margin-top:8px">+ New supplier</button>
+    <div id="newSup" hidden class="card">
+      <label>Supplier name</label><input id="nsName">
+      <div class="grid2"><div><label>Phone</label><input id="nsPhone" inputmode="tel"></div><div><label>GSTIN</label><input id="nsGstin" autocapitalize="characters"></div></div>
+      <button class="primary" id="nsSave">Save supplier</button>
+    </div>
+    <div class="grid2">
+      <div><label>Supplier's bill no.</label><input id="bNo"></div>
+      <div><label>Bill date</label><input id="bDate" type="date"></div>
+    </div>
+    <label>Find items received</label>
+    <input id="bFind" type="search" placeholder="Search name, colour or barcode" autocomplete="off">
+    <div id="bResults"></div>
+    <button class="ghost" id="bNewProduct" style="margin-top:8px">+ Item not in the list? Add a product</button>
+    <div id="bLines"></div>
+    <div id="bTotals"></div>
+    <label>Supplier's printed bill total (₹, optional)</label><input id="bTotal" inputmode="decimal" placeholder="Leave empty to use the items total">
+    <h2 style="margin-top:16px">Paid now</h2>
+    <div class="grid2">
+      <div><label>Cash</label><input id="bCash" inputmode="decimal"></div>
+      <div><label>UPI</label><input id="bUpi" inputmode="decimal"></div>
+      <div><label>Card</label><input id="bCard" inputmode="decimal"></div>
+      <div><label>Bank transfer</label><input id="bBank" inputmode="decimal"></div>
+    </div>
+    <div id="bSaveMsg"></div>
+    <button class="primary" id="bSave">Save supplier bill</button>
+    <div id="bDone"></div>
+  </section>
+
+  <section id="orders" hidden>
+    <div class="row"><h2 style="margin:0">Orders</h2><button class="ghost" id="newOrderBtn">+ New order</button></div>
+    <input id="oq" type="search" style="margin-top:12px" placeholder="Search order no, name or mobile">
+    <div class="grid2" style="margin:12px 0"><button class="ghost on" id="oActive">Open orders</button><button class="ghost" id="oDone">Delivered / cancelled</button></div>
+    <div id="deliverPanel"></div>
+    <div id="orderList"></div>
+  </section>
+
+  <section id="orderNew" hidden>
+    <h2>New order</h2>
+    <div id="onMsg"></div>
+    <div class="grid2">
+      <div><label>Customer mobile</label><input id="onMobile" inputmode="numeric" maxlength="14" placeholder="10 digits"></div>
+      <div><label>Name</label><input id="onName"></div>
+    </div>
+    <div id="onInfo" class="muted"></div>
+    <div id="onLines"></div>
+    <button class="ghost" id="onAddLine" style="margin-top:12px">+ Add a garment</button>
+    <div class="grid2">
+      <div><label>Delivery date</label><input id="onDue" type="date"></div>
+      <div><label>Trial date (optional)</label><input id="onTrial" type="date"></div>
+      <div><label>Tailor (optional)</label><input id="onTailor"></div>
+      <div><label>Fabric</label><select id="onMaterial"><option value="customer">Customer's own</option><option value="shop">From the shop</option></select></div>
+    </div>
+    <label>Notes for the tailor</label><input id="onNotes" placeholder="e.g. keep hooks at the back">
+    <h2 style="margin-top:16px">Advance</h2>
+    <div class="grid2">
+      <div><label>Cash</label><input id="onCash" inputmode="decimal"></div>
+      <div><label>UPI</label><input id="onUpi" inputmode="decimal"></div>
+      <div><label>Card</label><input id="onCard" inputmode="decimal"></div>
+    </div>
+    <div id="onTotals"></div>
+    <div id="onSaveMsg"></div>
+    <button class="primary" id="onSave">Save order</button>
+    <div id="onDone"></div>
+  </section>
+
+  <section id="returns" hidden>
+    <h2>Return or exchange</h2>
+    <div id="rtMsg"></div>
+    <div id="rtFind">
+      <input id="rtQ" type="search" placeholder="Invoice number, customer name or mobile">
+      <div id="rtResults"></div>
+    </div>
+    <div id="rtBill" hidden>
+      <div id="rtHead"></div>
+      <div id="rtLines"></div>
+      <label>Reason for the return</label><input id="rtReason" placeholder="e.g. size too small, colour not as expected">
+      <div class="grid2" style="margin-top:14px"><button class="ghost on" id="rtModeRefund">Refund / store credit</button><button class="ghost" id="rtModeEx">Exchange for other items</button></div>
+      <div id="rtExBox" hidden>
+        <label>Find the new items</label>
+        <input id="rtFindNew" type="search" placeholder="Search name, colour or barcode" autocomplete="off">
+        <div id="rtNewResults"></div>
+        <div id="rtNewLines"></div>
+      </div>
+      <div id="rtSummary"></div>
+      <div id="rtPayBox" hidden>
+        <h2 style="margin-top:12px">Customer pays the difference</h2>
+        <div class="grid2"><div><label>Cash</label><input id="xpCash" inputmode="decimal"></div><div><label>UPI</label><input id="xpUpi" inputmode="decimal"></div><div><label>Card</label><input id="xpCard" inputmode="decimal"></div></div>
+      </div>
+      <div id="rtRefundBox" hidden>
+        <h2 style="margin-top:12px">Money back to the customer</h2>
+        <p class="muted" id="rtRefundHint"></p>
+        <div class="grid2"><div><label>Cash</label><input id="rfCash" inputmode="decimal"></div><div><label>UPI</label><input id="rfUpi" inputmode="decimal"></div><div><label>Card</label><input id="rfCard" inputmode="decimal"></div></div>
+        <div class="row" style="margin-top:8px"><button class="ghost" data-rfull="rfCash">All cash</button><button class="ghost" data-rfull="rfUpi">All UPI</button><button class="ghost" data-rfull="rfCard">All card</button></div>
+      </div>
+      <div id="rtSaveMsg"></div>
+      <button class="primary" id="rtSave">Save</button>
+      <button class="ghost" id="rtOther" style="width:100%;margin-top:10px">Choose a different bill</button>
+      <div id="rtDone"></div>
+    </div>
+  </section>
+
+  <section id="reports" hidden>
+    <div class="row"><h2 style="margin:0">Reports</h2><button class="ghost" id="rpBack">Back</button></div>
+    <div class="chips" id="rpChips">
+      <button class="ghost" data-p="today">Today</button><button class="ghost" data-p="week">This week</button>
+      <button class="ghost on" data-p="month">This month</button><button class="ghost" data-p="lastmonth">Last month</button>
+      <button class="ghost" data-p="fy">This year</button><button class="ghost" data-p="custom">Choose dates</button>
+    </div>
+    <div id="rpCustom" class="grid2" hidden><div><label>From</label><input id="rpFrom" type="date"></div><div><label>To</label><input id="rpTo" type="date"></div></div>
+    <div id="rpMsg"></div>
+    <div id="rpBody"></div>
+  </section>
+
+  <section id="dues" hidden>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="segCust">Customers owe me</button><button class="ghost" id="segSup">I owe suppliers</button></div>
+    <div id="custPane">
+      <input id="cq" type="search" placeholder="Search name or mobile">
+      <div id="custList"></div>
+      <h2 style="margin-top:24px">Recent bills</h2>
+      <div id="billList"></div>
+    </div>
+    <div id="supPane" hidden>
+      <div id="supList"></div>
+      <h2 style="margin-top:24px">Recent supplier bills</h2>
+      <div id="purchList"></div>
+    </div>
+  </section>
+
+  <section id="shop" hidden>
+    <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
+    <h2 style="margin-top:24px">Shop details</h2>
+    <p class="muted">These appear on every invoice.</p>
+    <div id="shopMsg"></div>
+    <label>Shop name</label><input id="sName">
+    <label>GSTIN</label><input id="sGstin" autocapitalize="characters" placeholder="15 characters">
+    <label>State</label><input id="sState" placeholder="e.g. Telangana">
+    <label>Address</label><input id="sAddr">
+    <label>Phone</label><input id="sPhone" inputmode="tel">
+    <label>Invoice prefix (1 to 4 letters)</label><input id="sPrefix" maxlength="4" autocapitalize="characters">
+    <label>Return period (days)</label><input id="sReturnDays" inputmode="numeric">
+    <h2 style="margin-top:20px">Stitching and embroidery</h2>
+    <p class="muted">Ask your accountant to confirm both of these. They are used on invoices for stitching and embroidery work.</p>
+    <div class="grid2">
+      <div><label>GST %</label><input id="sSvcRate" inputmode="decimal"></div>
+      <div><label>SAC code</label><input id="sSvcHsn" inputmode="numeric"></div>
+    </div>
+    <button class="primary" id="saveShop">Save</button>
+  </section>
+</main>
+<nav>
+  <button data-tab="bill" class="on">Bill</button>
+  <button data-tab="stock">Stock</button>
+  <button data-tab="buy">Buy</button>
+  <button data-tab="orders">Orders</button>
+  <button data-tab="dues">Dues</button>
+  <button data-tab="shop">More</button>
+</nav>
+<script src="vendor/zxing-library.min.js"></script>
+<script src="vendor/zxing-browser.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

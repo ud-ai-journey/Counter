@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barcode labels</title>
+<style>
+  /* Label size is adjustable: change --w and --h to match the sticker sheet or roll. */
+  :root { --w: 50mm; --h: 30mm; }
+  body { margin: 0; font: 11px/1.2 -apple-system, system-ui, sans-serif; }
+  .bar { padding: 12px; display: flex; gap: 8px; align-items: center; background: #f3e8ee; flex-wrap: wrap; }
+  .bar input { width: 70px; padding: 6px; }
+  .bar button { padding: 8px 14px; font-size: 15px; }
+  .sheet { display: flex; flex-wrap: wrap; padding: 8px; gap: 2mm; }
+  .label { width: var(--w); height: var(--h); border: 1px dashed #bbb; padding: 1.5mm; overflow: hidden; break-inside: avoid; display: flex; flex-direction: column; justify-content: space-between; text-align: center; }
+  .label .shop { font-size: 8px; text-transform: uppercase; letter-spacing: .5px; }
+  .label .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .label .price { font-size: 14px; font-weight: 700; }
+  .label svg { width: 100%; height: 11mm; }
+  @media print {
+    .bar { display: none; }
+    .sheet { padding: 0; gap: 0; }
+    .label { border: 0; }
+    @page { margin: 3mm; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button onclick="print()">Print</button>
+  <span>Label width <input id="w" value="50"> mm &nbsp; height <input id="h" value="30"> mm</span>
+  <span>Shop name on label <input id="shop" style="width:140px" value="My Boutique"></span>
+</div>
+<div class="sheet" id="sheet"></div>
+<script src="vendor/JsBarcode.all.min.js"></script>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const spec = new URLSearchParams(location.search).get('items') || '';
+const shop = document.getElementById('shop');
+shop.value = localStorage.shopName || shop.value;
+let rows = [];
+
+function draw() {
+  localStorage.shopName = shop.value;
+  document.documentElement.style.setProperty('--w', document.getElementById('w').value + 'mm');
+  document.documentElement.style.setProperty('--h', document.getElementById('h').value + 'mm');
+  const sheet = document.getElementById('sheet');
+  sheet.innerHTML = rows.map((r, n) => `<div class="label"><div class="shop">${esc(shop.value)}</div>
+    <div class="name">${esc(r.name)}</div><div>${esc([r.size, r.colour].filter(Boolean).join(' · '))}</div>
+    <svg id="b${n}"></svg><div class="price">₹${Number(r.price).toLocaleString('en-IN')}</div></div>`).join('');
+  rows.forEach((r, n) => JsBarcode('#b' + n, r.barcode, { format: 'CODE128', displayValue: true, fontSize: 12, margin: 0, height: 40, width: 2 }));
+}
+for (const id of ['w', 'h', 'shop']) document.getElementById(id).oninput = draw;
+fetch('/api/labels?items=' + encodeURIComponent(spec)).then((r) => r.json()).then((d) => { rows = d; draw(); });
+</script>
+</body>
+</html>

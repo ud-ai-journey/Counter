@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tax invoice</title>
+<style>
+  body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #241a20; background: #f6f2f4; }
+  .page { max-width: 720px; margin: 0 auto; background: #fff; padding: 20px; }
+  h1 { margin: 0; font-size: 22px; } .muted { color: #6f6169; }
+  .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid #7a1f4d; padding-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { padding: 6px 4px; border-bottom: 1px solid #eee; text-align: right; vertical-align: top; }
+  th:first-child, td:first-child { text-align: left; } th { font-size: 12px; color: #6f6169; }
+  .totals { margin-left: auto; width: 280px; margin-top: 10px; }
+  .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
+  .grand { font-weight: 700; font-size: 18px; border-top: 2px solid #241a20; margin-top: 4px; padding-top: 6px !important; }
+  .due { color: #b3261e; font-weight: 700; }
+  .cancelled { background: #fdecea; color: #b3261e; padding: 8px; text-align: center; font-weight: 700; margin-bottom: 10px; }
+  button { padding: 10px 16px; font-size: 15px; margin: 12px 0 0; }
+  .scroll { overflow-x: auto; }
+  @media (max-width: 600px) { .page { padding: 12px; } table { font-size: 11px; } th, td { padding: 5px 2px; } h1 { font-size: 19px; } }
+  @media print { body { background: #fff; } button { display: none; } .page { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="page" id="page">Loading…</div>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const r = (p) => '₹' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const token = new URLSearchParams(location.search).get('t') || '';
+fetch('/api/invoice/' + encodeURIComponent(token)).then(async (res) => {
+  const b = await res.json();
+  if (!res.ok) throw new Error(b.error);
+  const s = b.shop, inter = !!b.interstate;
+  const taxCols = inter ? '<th>IGST</th>' : '<th>CGST</th><th>SGST</th>';
+  const rows = b.lines.map((l) => `<tr><td>${esc(l.name)}<div class="muted">${esc(l.descr)}${l.hsn ? ' · HSN ' + esc(l.hsn) : ''}</div>
+    <div>${l.qty} × ${r(l.unit_paise)}</div></td><td>${r(l.taxable_paise)}</td><td>${l.gst_rate}%</td>
+    ${inter ? `<td>${r(l.igst_paise)}</td>` : `<td>${r(l.cgst_paise)}</td><td>${r(l.sgst_paise)}</td>`}<td>${r(l.gross_paise)}</td></tr>`).join('');
+  const pay = b.payments.map((p) => `<div><span>Paid by ${esc(p.method)}</span><span>${r(p.amount_paise)}</span></div>`).join('');
+  document.getElementById('page').innerHTML = `
+    ${b.status === 'cancelled' ? `<div class="cancelled">CANCELLED${b.cancel_reason ? ': ' + esc(b.cancel_reason) : ''}</div>` : ''}
+    <div class="top"><div><h1>${esc(s.shop_name)}</h1><div class="muted">${esc(s.address)}${s.phone ? '<br>Phone ' + esc(s.phone) : ''}</div>
+      ${s.gstin ? `<div>GSTIN: <strong>${esc(s.gstin)}</strong></div>` : ''}</div>
+      <div style="text-align:right"><strong>TAX INVOICE</strong><div>${esc(b.invoice_no)}</div><div class="muted">${esc(b.created_at.slice(0, 10))}</div></div></div>
+    ${b.customer ? `<p>Billed to: <strong>${esc(b.customer.name || 'Customer')}</strong> · ${esc(b.customer.mobile)}</p>` : '<p class="muted">Walk-in customer</p>'}
+    <div class="scroll"><table><tr><th>Item</th><th>Taxable</th><th>GST</th>${taxCols}<th>Amount</th></tr>${rows}</table></div>
+    <div class="totals">
+      <div><span>Item total</span><span>${r(b.gross_paise)}</span></div>
+      ${b.discount_paise ? `<div><span>Discount</span><span>−${r(b.discount_paise)}</span></div>` : ''}
+      <div class="grand"><span>Total</span><span>${r(b.total_paise)}</span></div>
+      ${pay}${(b.credits || []).map((c) => `<div><span>Credit note ${esc(c.cn_no)}</span><span>${r(c.amount_paise)}</span></div>`).join('')}${b.due_paise > 0 ? `<div class="due"><span>Balance due</span><span>${r(b.due_paise)}</span></div>` : ''}
+    </div>
+    <p class="muted" style="margin-top:16px">Prices include GST. Tax inside the total: ${inter ? 'IGST ' + r(b.igst_paise) : 'CGST ' + r(b.cgst_paise) + ' + SGST ' + r(b.sgst_paise)}.</p>
+    <button onclick="print()">Print</button>`;
+}).catch((e) => { document.getElementById('page').textContent = e.message; });
+</script>
+</body>
+</html>

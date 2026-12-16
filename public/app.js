@@ -1,0 +1,936 @@
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const rupees = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const rp = (paise) => rupees(paise / 100); // paise -> rupees text
+const toPaise = (v) => Math.round(Number(v || 0) * 100);
+
+async function api(path, opts) {
+  const res = await fetch(path, opts && { ...opts, headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts.body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
+const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
+
+// ---- tabs
+const TABS = ['bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop'];
+const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop' }; // screens reached from another tab keep that tab lit
+let settings = {};
+function show(tab) {
+  for (const s of TABS) $(s).hidden = s !== tab;
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (NAV_OF[tab] ?? tab)));
+  if (tab !== 'bill') stopCamera();
+  if (tab === 'stock') loadStock();
+  if (tab === 'buy') loadBuy();
+  if (tab === 'orders') loadOrders();
+  if (tab === 'orderNew') startOrder();
+  if (tab === 'returns' && !rtBill) searchBills();
+  if (tab === 'reports') loadReport();
+  if (tab === 'dues') loadDues();
+  if (tab === 'shop') loadShop();
+}
+document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+api('/api/settings').then((s) => (settings = s));
+
+// ---- shared item card
+const describe = (i) => [i.size, i.colour].filter(Boolean).join(' · ');
+function itemCard(i, extra = '') {
+  const stockText = i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold') : `${i.qty} in stock`;
+  return `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
+    <div class="muted">${esc(describe(i)) || '&nbsp;'}</div></div><div class="price">${rupees(i.price)}</div></div>
+    <div class="row muted" style="margin-top:6px"><span><span class="tag">${i.kind === 'piece' ? 'Unique piece' : 'Variant'}</span> ${esc(i.barcode)}</span>
+    <span class="${i.qty > 0 ? 'good' : 'low'}">${stockText}</span></div>${extra}</div>`;
+}
+
+// ================= BILL =================
+let cart = []; // {item, qty}
+let billKey = crypto.randomUUID(); // one per bill: a double tap on Save cannot make two bills
+let lastCode, lastAt = 0, reader, controls;
+
+async function addByCode(code) {
+  try {
+    const item = await api('/api/lookup?code=' + encodeURIComponent(code));
+    const line = cart.find((l) => l.item.id === item.id);
+    if (item.kind === 'piece' && (line || item.qty < 1)) {
+      return msg($('scanMsg'), `${esc(item.name)} ${item.qty < 1 ? 'is already sold' : 'is already on this bill'} (single piece).`);
+    }
+    if (line) line.qty++; else cart.push({ item, qty: 1 });
+    msg($('scanMsg'), '');
+    renderCart();
+  } catch (e) {
+    msg($('scanMsg'), `${esc(e.message)}: ${esc(code)}`);
+  }
+}
+function subtotalPaise() { return cart.reduce((a, l) => a + l.item.price_paise * l.qty, 0); }
+function totalPaise() { return Math.max(subtotalPaise() - toPaise($('disc').value), 0); }
+function paidPaise() { return toPaise($('payCash').value) + toPaise($('payUpi').value) + toPaise($('payCard').value); }
+
+function renderCart() {
+  $('checkout').hidden = !cart.length;
+  $('cart').innerHTML = cart.map((l, n) => `<div class="card"><div class="row"><div><strong>${esc(l.item.name)}</strong>
+    <div class="muted">${esc(describe(l.item))}</div></div><div class="price">${rp(l.item.price_paise * l.qty)}</div></div>
+    <div class="row" style="margin-top:8px"><span class="muted">${rupees(l.item.price)} each${l.item.kind === 'variant' && l.qty > l.item.qty ? ` · <span class="low">only ${l.item.qty} in stock</span>` : ''}</span>
+    <span><button class="ghost" data-dec="${n}">−</button> <strong style="padding:0 8px">${l.qty}</strong>
+    ${l.item.kind === 'variant' ? `<button class="ghost" data-inc="${n}">+</button>` : ''} <button class="ghost" data-del="${n}">Remove</button></span></div></div>`).join('');
+  renderTotals();
+}
+function renderTotals() {
+  const sub = subtotalPaise(), total = totalPaise(), due = total - paidPaise();
+  $('totals').innerHTML = `<div class="card"><div class="row"><span>Items</span><span>${rp(sub)}</span></div>
+    ${sub !== total ? `<div class="row"><span>Discount</span><span>−${rp(sub - total)}</span></div>` : ''}
+    <div class="row price"><span>Total</span><span>${rp(total)}</span></div>
+    <div class="row ${due > 0 ? 'low' : due < 0 ? 'low' : 'good'}"><span>${due < 0 ? 'Paid too much by' : 'Balance due'}</span><span>${rp(Math.abs(due))}</span></div></div>`;
+}
+$('cart').onclick = (e) => {
+  const d = e.target.dataset;
+  if (d.inc !== undefined) cart[d.inc].qty++;
+  else if (d.dec !== undefined) { if (--cart[d.dec].qty < 1) cart.splice(d.dec, 1); }
+  else if (d.del !== undefined) cart.splice(d.del, 1);
+  else return;
+  renderCart();
+};
+for (const id of ['disc', 'payCash', 'payUpi', 'payCard']) $(id).oninput = renderTotals;
+$('checkout').onclick = (e) => {
+  const id = e.target.dataset.full;
+  if (!id) return;
+  for (const f of ['payCash', 'payUpi', 'payCard']) $(f).value = '';
+  $(id).value = (totalPaise() / 100).toString();
+  renderTotals();
+};
+
+$('code').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && $('code').value.trim()) { addByCode($('code').value.trim()); $('code').value = ''; }
+});
+function stopCamera() { controls?.stop(); controls = null; $('video').hidden = true; $('camBtn').textContent = 'Open camera to scan'; }
+$('camBtn').onclick = async () => {
+  if (controls) return stopCamera();
+  try {
+    reader ??= new ZXingBrowser.BrowserMultiFormatReader();
+    $('video').hidden = false;
+    $('camBtn').textContent = 'Close camera';
+    controls = await reader.decodeFromVideoDevice(undefined, $('video'), (result) => {
+      if (!result) return;
+      const code = result.getText();
+      // The camera sees one label many times a second; act once.
+      if (code === lastCode && Date.now() - lastAt < 2500) return;
+      lastCode = code; lastAt = Date.now();
+      navigator.vibrate?.(60);
+      addByCode(code);
+    });
+  } catch (e) {
+    stopCamera();
+    msg($('scanMsg'), `Camera did not open (${esc(e.message)}). The page must be opened over https with camera access allowed. You can still type the number.`);
+  }
+};
+
+// Customer lookup as the mobile number is typed
+let ctimer;
+$('mobile').oninput = () => {
+  clearTimeout(ctimer);
+  ctimer = setTimeout(async () => {
+    const digits = $('mobile').value.replace(/\D/g, '');
+    if (digits.length < 10) { $('cInfo').textContent = ''; return; }
+    const c = await api('/api/customer?mobile=' + digits);
+    if (!c) { $('cInfo').textContent = 'New customer'; return; }
+    if (!$('cname').value) $('cname').value = c.name;
+    $('cInfo').innerHTML = c.balance_paise > 0 ? `<span class="low">Already owes ${rp(c.balance_paise)}</span>`
+      : c.balance_paise < 0 ? `<span class="good">Has ${rp(-c.balance_paise)} advance</span>` : 'Existing customer, nothing due';
+  }, 250);
+};
+
+$('saveBill').onclick = async () => {
+  const payments = [['cash', 'payCash'], ['upi', 'payUpi'], ['card', 'payCard']]
+    .filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
+  $('saveBill').disabled = true;
+  try {
+    const bill = await api('/api/bills', { method: 'POST', body: {
+      client_key: billKey, lines: cart.map((l) => ({ item_id: l.item.id, qty: l.qty })), discount: $('disc').value || 0,
+      customer: { mobile: $('mobile').value, name: $('cname').value }, interstate: $('inter').checked, payments } });
+    finishBill(bill);
+  } catch (e) {
+    msg($('billMsg'), esc(e.message));
+  } finally {
+    $('saveBill').disabled = false;
+  }
+};
+
+function finishBill(bill) {
+  const link = `${location.origin}/invoice.html?t=${bill.share_token}`;
+  const text = `Thank you for shopping at ${settings.shop_name || 'our boutique'}.\nInvoice ${bill.invoice_no}: total ${rp(bill.total_paise)}, paid ${rp(bill.paid_paise)}` +
+    (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
+  const wa = bill.customer ? `https://wa.me/91${bill.customer.mobile}?text=${encodeURIComponent(text)}` : '';
+  $('done').innerHTML = `<div class="msg ok"><strong>Saved ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}
+    ${(bill.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>
+    <a href="${link}" target="_blank"><button class="primary" style="margin-top:0">View / print invoice</button></a>
+    ${wa ? `<a href="${wa}" target="_blank"><button class="primary">Send on WhatsApp</button></a>` : '<p class="muted">Add a mobile number next time to send on WhatsApp.</p>'}
+    <button class="ghost" id="newBill" style="width:100%;margin-top:12px">New bill</button>`;
+  $('checkout').hidden = true; $('cart').innerHTML = ''; $('scanMsg').innerHTML = '';
+  $('newBill').onclick = () => {
+    cart = []; billKey = crypto.randomUUID();
+    for (const id of ['disc', 'mobile', 'cname', 'payCash', 'payUpi', 'payCard']) $(id).value = '';
+    $('inter').checked = false; $('cInfo').textContent = ''; $('billMsg').innerHTML = ''; $('done').innerHTML = '';
+    renderCart();
+  };
+}
+
+// ================= STOCK =================
+const picked = new Map();
+let timer;
+$('q').oninput = () => { clearTimeout(timer); timer = setTimeout(loadStock, 200); };
+async function loadStock() {
+  const items = await api('/api/items?q=' + encodeURIComponent($('q').value));
+  $('list').innerHTML = items.length ? items.map((i) => itemCard(i, `
+    <div class="row" style="margin-top:10px">
+      <label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-pick="${i.id}" ${picked.has(i.id) ? 'checked' : ''}> Print label</label>
+      <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}">
+    </div>
+    ${i.kind === 'variant' ? `<div class="row" style="margin-top:8px"><button class="ghost" data-adj="${i.id}">Change stock</button></div>` : ''}`).join(''))
+    : '<p class="muted">Nothing here yet. Add a product first.</p>';
+}
+$('list').onchange = (e) => {
+  const id = Number(e.target.dataset.pick || e.target.dataset.copies);
+  if (!id) return;
+  const copies = Number(document.querySelector(`[data-copies="${id}"]`).value) || 1;
+  if (document.querySelector(`[data-pick="${id}"]`).checked) picked.set(id, copies); else picked.delete(id);
+};
+$('list').onclick = async (e) => {
+  const id = e.target.dataset.adj;
+  if (!id) return;
+  const delta = Number(prompt('Add or remove how many? Use a minus sign to remove, e.g. -2'));
+  if (!delta) return;
+  const reason = prompt('Why? (e.g. New stock from supplier, damaged, counted again)');
+  if (!reason) return;
+  try { await api(`/api/items/${id}/stock`, { method: 'POST', body: { delta, reason } }); loadStock(); }
+  catch (err) { alert(err.message); }
+};
+$('printSel').onclick = () => {
+  if (!picked.size) return alert('Tick the items you want labels for.');
+  location.href = '/labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(',');
+};
+
+$('newProduct').onclick = () => show('add');
+
+// ================= ADD PRODUCT =================
+const vars = $('vars');
+function addVariantRow() {
+  const piece = $('pKind').value === 'piece';
+  const d = document.createElement('div');
+  d.className = 'var';
+  d.innerHTML = `<div class="grid2"><div><label>Size</label><input data-f="size" placeholder="M, L, Free"></div>
+    <div><label>Colour</label><input data-f="colour"></div>
+    <div><label>Price (with GST)</label><input data-f="price" inputmode="decimal"></div>
+    <div ${piece ? 'hidden' : ''}><label>Quantity received</label><input data-f="qty" inputmode="numeric" value="1"></div></div>`;
+  vars.appendChild(d);
+}
+$('addVar').onclick = addVariantRow;
+$('pKind').onchange = () => { vars.innerHTML = ''; addVariantRow(); };
+$('save').onclick = async () => {
+  const variants = [...vars.children].map((d) => Object.fromEntries([...d.querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value])));
+  try {
+    const made = await api('/api/products', { method: 'POST', body: {
+      name: $('pName').value, category: $('pCat').value, hsn: $('pHsn').value, gst_rate: $('pGst').value,
+      kind: $('pKind').value, no_stock: $('pNoStock').checked, variants } });
+    msg($('addMsg'), `Saved ${made.length} item(s). Barcodes: ${made.map((m) => esc(m.barcode)).join(', ')}.
+      <a href="/labels.html?items=${made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(',')}">Print labels</a>`, true);
+    $('pName').value = ''; vars.innerHTML = ''; addVariantRow();
+  } catch (e) {
+    msg($('addMsg'), esc(e.message));
+  }
+};
+addVariantRow();
+
+// ================= DUES (customers + bills) =================
+let dtimer;
+$('cq').oninput = () => { clearTimeout(dtimer); dtimer = setTimeout(loadDues, 200); };
+async function loadDues() {
+  const [customers, bills, suppliers, purchases] = await Promise.all([api('/api/customers?q=' + encodeURIComponent($('cq').value)), api('/api/bills'), api('/api/suppliers'), api('/api/purchases')]);
+  renderSuppliers(suppliers, purchases);
+  $('custList').innerHTML = customers.length ? customers.map((c) => `<div class="card"><div class="row"><div><strong>${esc(c.name || 'No name')}</strong>
+    <div class="muted">${esc(c.mobile)}</div></div>
+    <div class="price ${c.balance_paise > 0 ? 'low' : c.balance_paise < 0 ? 'good' : ''}">${c.balance_paise > 0 ? 'Owes ' + rp(c.balance_paise) : c.balance_paise < 0 ? 'Advance ' + rp(-c.balance_paise) : 'Clear'}</div></div>
+    <div class="row" style="margin-top:8px"><button class="ghost" data-recv="${c.id}">Receive payment</button></div></div>`).join('')
+    : '<p class="muted">No customers yet. They are added when you bill with a mobile number.</p>';
+  $('billList').innerHTML = bills.length ? bills.map((b) => `<div class="card"><div class="row"><div><strong>${esc(b.invoice_no)}</strong>
+    <div class="muted">${esc(b.customer_name || b.mobile || 'Walk-in')} · ${esc(b.created_at.slice(0, 10))}</div></div>
+    <div class="price">${rp(b.total_paise)}</div></div>
+    <div class="row" style="margin-top:8px"><span class="${b.status === 'cancelled' ? 'low' : 'muted'}">${b.status === 'cancelled' ? 'Cancelled' : b.paid_paise < b.total_paise ? 'Part paid' : 'Paid'}${b.returned_paise ? ` · returned ${rp(b.returned_paise)}` : ''}</span>
+    <span><a href="/invoice.html?t=${b.share_token}" target="_blank"><button class="ghost">Invoice</button></a>
+    ${b.status === 'active' ? `<button class="ghost" data-return="${b.id}">Return</button> <button class="ghost" data-cancel="${b.id}">Cancel</button>` : ''}</span></div></div>`).join('')
+    : '<p class="muted">No bills yet.</p>';
+}
+$('dues').onclick = async (e) => {
+  try {
+    if (e.target.dataset.recv) {
+      const amount = prompt('Amount received (₹)?');
+      if (!amount) return;
+      const method = (prompt('Paid by? cash, upi or card', 'cash') || '').toLowerCase();
+      await api(`/api/customers/${e.target.dataset.recv}/payments`, { method: 'POST', body: { amount, method } });
+      loadDues();
+    } else if (e.target.dataset.return) {
+      show('returns'); await selectBill(Number(e.target.dataset.return));
+    } else if (e.target.dataset.pay) {
+      const amount = prompt('Amount paid to the supplier (₹)?');
+      if (!amount) return;
+      const method = (prompt('Paid by? cash, upi, card or bank', 'bank') || '').toLowerCase();
+      await api(`/api/suppliers/${e.target.dataset.pay}/payments`, { method: 'POST', body: { amount, method } });
+      loadDues();
+    } else if (e.target.dataset.pcancel) {
+      const reason = prompt('Why is this supplier bill being cancelled? The stock it added will be removed.');
+      if (!reason) return;
+      await api(`/api/purchases/${e.target.dataset.pcancel}/cancel`, { method: 'POST', body: { reason } });
+      loadDues();
+    } else if (e.target.dataset.cancel) {
+      const reason = prompt('Why is this bill being cancelled? Goods go back into stock.');
+      if (!reason) return;
+      await api(`/api/bills/${e.target.dataset.cancel}/cancel`, { method: 'POST', body: { reason } });
+      loadDues();
+    }
+  } catch (err) { alert(err.message); }
+};
+
+// ================= SHOP SETTINGS =================
+const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays' };
+async function loadShop() {
+  settings = await api('/api/settings');
+  for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
+}
+$('saveShop').onclick = async () => {
+  try {
+    settings = await api('/api/settings', { method: 'PUT', body: Object.fromEntries(Object.entries(shopFields).map(([k, id]) => [k, $(id).value])) });
+    msg($('shopMsg'), 'Saved.', true);
+  } catch (e) { msg($('shopMsg'), esc(e.message)); }
+};
+
+// ---- Dues: customers / suppliers switch
+function pane(which) {
+  $('custPane').hidden = which !== 'cust'; $('supPane').hidden = which !== 'sup';
+  $('segCust').classList.toggle('on', which === 'cust'); $('segSup').classList.toggle('on', which === 'sup');
+}
+$('segCust').onclick = () => pane('cust');
+$('segSup').onclick = () => pane('sup');
+pane('cust');
+
+function renderSuppliers(suppliers, purchases) {
+  $('supList').innerHTML = suppliers.length ? suppliers.map((s) => `<div class="card"><div class="row"><div><strong>${esc(s.name)}</strong>
+    <div class="muted">${esc(s.phone)} ${esc(s.gstin)}</div></div>
+    <div class="price ${s.payable_paise > 0 ? 'low' : s.payable_paise < 0 ? 'good' : ''}">${s.payable_paise > 0 ? 'You owe ' + rp(s.payable_paise) : s.payable_paise < 0 ? 'Advance ' + rp(-s.payable_paise) : 'Clear'}</div></div>
+    <div class="row" style="margin-top:8px"><button class="ghost" data-pay="${s.id}">Pay supplier</button></div></div>`).join('')
+    : '<p class="muted">No suppliers yet. Add one on the Buy screen.</p>';
+  $('purchList').innerHTML = purchases.length ? purchases.map((p) => `<div class="card"><div class="row"><div><strong>${esc(p.supplier_name)}</strong>
+    <div class="muted">Bill ${esc(p.bill_no)} · ${esc(p.bill_date)}</div></div><div class="price">${rp(p.total_paise)}</div></div>
+    <div class="row" style="margin-top:8px"><span class="${p.status === 'cancelled' ? 'low' : 'muted'}">${p.status === 'cancelled' ? 'Cancelled' : p.paid_paise < p.total_paise ? 'Part paid' : 'Paid'}</span>
+    ${p.status === 'active' ? `<button class="ghost" data-pcancel="${p.id}">Cancel</button>` : ''}</div></div>`).join('')
+    : '<p class="muted">No supplier bills yet.</p>';
+}
+
+// ================= BUY (supplier bills) =================
+let buyLines = []; // {item, qty, cost, rate}
+let buyKey = crypto.randomUUID();
+
+async function loadBuy() {
+  const sel = $('bSupplier'), keep = sel.value;
+  const suppliers = await api('/api/suppliers');
+  sel.innerHTML = '<option value="">Choose supplier…</option>' + suppliers.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  sel.value = keep;
+  if (!$('bDate').value) $('bDate').value = new Date().toLocaleDateString('en-CA');
+}
+$('newSupBtn').onclick = () => { $('newSup').hidden = !$('newSup').hidden; };
+$('nsSave').onclick = async () => {
+  try {
+    const s = await api('/api/suppliers', { method: 'POST', body: { name: $('nsName').value, phone: $('nsPhone').value, gstin: $('nsGstin').value } });
+    $('newSup').hidden = true;
+    for (const id of ['nsName', 'nsPhone', 'nsGstin']) $(id).value = '';
+    await loadBuy();
+    $('bSupplier').value = s.id;
+  } catch (e) { msg($('buyMsg'), esc(e.message)); }
+};
+$('bNewProduct').onclick = () => { $('pNoStock').checked = true; show('add'); };
+
+let ftimer;
+$('bFind').oninput = () => {
+  clearTimeout(ftimer);
+  ftimer = setTimeout(async () => {
+    const q = $('bFind').value.trim();
+    if (!q) { $('bResults').innerHTML = ''; return; }
+    const items = await api('/api/items?q=' + encodeURIComponent(q));
+    $('bResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
+      <div class="muted">${esc(describe(i))} · ${esc(i.barcode)}</div></div>
+      ${i.kind === 'piece' && i.qty > 0 ? '<span class="muted">Already in stock</span>' : `<button class="ghost" data-add="${i.id}">Add</button>`}</div></div>`).join('')
+      || '<p class="muted">No match. Add it as a new product.</p>';
+    $('bResults')._items = items;
+  }, 200);
+};
+$('bResults').onclick = (e) => {
+  const id = Number(e.target.dataset.add);
+  if (!id) return;
+  const item = $('bResults')._items.find((i) => i.id === id);
+  if (buyLines.some((l) => l.item.id === id)) {
+    if (item.kind === 'variant') buyLines.find((l) => l.item.id === id).qty++;
+  } else {
+    buyLines.push({ item, qty: 1, cost: item.last_cost_paise ? String(item.last_cost_paise / 100) : '', rate: String(item.gst_rate) });
+  }
+  $('bFind').value = ''; $('bResults').innerHTML = '';
+  renderBuyLines();
+};
+
+const lineMoney = (l) => {
+  const taxable = l.qty * toPaise(l.cost);
+  const gst = Math.round((taxable * Number(l.rate || 0)) / 100);
+  return { taxable, gst, total: taxable + gst };
+};
+function renderBuyLines() {
+  $('bLines').innerHTML = buyLines.map((l, n) => `<div class="card"><div class="row"><div><strong>${esc(l.item.name)}</strong>
+    <div class="muted">${esc(describe(l.item))} · ${esc(l.item.barcode)}</div></div><button class="ghost" data-rm="${n}">Remove</button></div>
+    <div class="grid2" style="margin-top:6px">
+      <div><label>Quantity</label><input data-i="${n}" data-f="qty" inputmode="numeric" value="${l.qty}" ${l.item.kind === 'piece' ? 'disabled' : ''}></div>
+      <div><label>Cost each (no GST)</label><input data-i="${n}" data-f="cost" inputmode="decimal" value="${esc(l.cost)}"></div>
+      <div><label>GST %</label><input data-i="${n}" data-f="rate" inputmode="decimal" value="${esc(l.rate)}"></div>
+      <div><label>Line total</label><div class="price" id="lt${n}" style="padding-top:8px">${rp(lineMoney(l).total)}</div></div>
+    </div></div>`).join('');
+  renderBuyTotals();
+}
+function renderBuyTotals() {
+  if (!buyLines.length) { $('bTotals').innerHTML = ''; return; }
+  const sum = buyLines.reduce((a, l) => { const m = lineMoney(l); return { t: a.t + m.taxable, g: a.g + m.gst }; }, { t: 0, g: 0 });
+  const printed = $('bTotal').value === '' ? null : toPaise($('bTotal').value);
+  const diff = printed === null ? 0 : printed - (sum.t + sum.g);
+  const paid = ['bCash', 'bUpi', 'bCard', 'bBank'].reduce((a, id) => a + toPaise($(id).value), 0);
+  const total = printed ?? sum.t + sum.g;
+  $('bTotals').innerHTML = `<div class="card"><div class="row"><span>Items (no GST)</span><span>${rp(sum.t)}</span></div>
+    <div class="row"><span>GST</span><span>${rp(sum.g)}</span></div>
+    <div class="row price"><span>Items total</span><span>${rp(sum.t + sum.g)}</span></div>
+    ${diff ? `<div class="row ${Math.abs(diff) > 10000 ? 'low' : 'muted'}"><span>Difference from printed total</span><span>${rp(diff)}</span></div>` : ''}
+    <div class="row ${total - paid > 0 ? 'low' : 'good'}"><span>Left to pay supplier</span><span>${rp(total - paid)}</span></div></div>`;
+}
+$('bLines').oninput = (e) => {
+  const { i, f } = e.target.dataset;
+  if (i === undefined) return;
+  buyLines[i][f] = e.target.value;
+  const t = $('lt' + i); if (t) t.textContent = rp(lineMoney(buyLines[i]).total);
+  renderBuyTotals();
+};
+$('bLines').onclick = (e) => {
+  if (e.target.dataset.rm === undefined) return;
+  buyLines.splice(e.target.dataset.rm, 1);
+  renderBuyLines();
+};
+for (const id of ['bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).oninput = renderBuyTotals;
+
+$('bSave').onclick = async () => {
+  $('bSave').disabled = true;
+  const payments = [['cash', 'bCash'], ['upi', 'bUpi'], ['card', 'bCard'], ['bank', 'bBank']]
+    .filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
+  try {
+    const pu = await api('/api/purchases', { method: 'POST', body: {
+      client_key: buyKey, supplier_id: $('bSupplier').value, bill_no: $('bNo').value, bill_date: $('bDate').value,
+      bill_total: $('bTotal').value, payments,
+      lines: buyLines.map((l) => ({ item_id: l.item.id, qty: l.qty, cost: l.cost, gst_rate: l.rate })) } });
+    const labels = pu.lines.map((l) => `${l.item_id}:${l.qty}`).join(',');
+    $('bDone').innerHTML = `<div class="msg ok"><strong>Saved bill ${esc(pu.bill_no)}</strong> from ${esc(pu.supplier_name)} · ${rp(pu.total_paise)}
+      ${pu.due_paise > 0 ? ` · you still owe ${rp(pu.due_paise)}` : ' · fully paid'}
+      ${(pu.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}<div>Stock updated for ${pu.lines.length} item(s).</div></div>
+      <a href="/labels.html?items=${labels}"><button class="primary" style="margin-top:0">Print labels for what arrived</button></a>
+      <button class="ghost" id="newBuy" style="width:100%;margin-top:12px">Enter another supplier bill</button>`;
+    msg($('bSaveMsg'), '');
+    $('bSave').hidden = true;
+    $('newBuy').onclick = () => {
+      buyLines = []; buyKey = crypto.randomUUID();
+      for (const id of ['bNo', 'bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).value = '';
+      $('bDone').innerHTML = ''; $('bSave').hidden = false; renderBuyLines();
+    };
+  } catch (e) {
+    msg($('bSaveMsg'), esc(e.message));
+  } finally {
+    $('bSave').disabled = false;
+  }
+};
+
+// ================= ORDERS (stitching and embroidery) =================
+const TEMPLATES = { // measurement fields per garment, in inches
+  'Blouse': ['Bust', 'Waist', 'Shoulder', 'Sleeve length', 'Sleeve round', 'Armhole', 'Blouse length', 'Front neck depth', 'Back neck depth'],
+  'Kurti / Salwar': ['Bust', 'Waist', 'Hip', 'Shoulder', 'Kurti length', 'Sleeve length', 'Sleeve round', 'Bottom length'],
+  'Lehenga': ['Waist', 'Hip', 'Lehenga length'],
+  'Saree fall & pico': [],
+  'Other': [],
+};
+const KIND_NAMES = { stitching: 'Stitching', embroidery: 'Embroidery', alteration: 'Alteration', other: 'Other' };
+const STATUS_NAMES = { received: 'Received', cutting: 'Cutting', stitching: 'Stitching', ready: 'Ready', delivered: 'Delivered', cancelled: 'Cancelled' };
+let orderScope = 'active';
+
+const dateText = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+const waLink = (mobile, text) => `https://wa.me/91${mobile}?text=${encodeURIComponent(text)}`;
+
+async function loadOrders() {
+  const list = await api(`/api/orders?scope=${orderScope}&q=${encodeURIComponent($('oq').value)}`);
+  $('orderList').innerHTML = list.length ? list.map((o) => {
+    const open = orderScope === 'active';
+    return `<div class="card"><div class="row"><div><strong>${esc(o.order_no)}</strong> · ${esc(o.customer_name || 'No name')}
+      <div class="muted">${esc(o.mobile)} · ${esc(o.summary)}</div></div>
+      <div style="text-align:right"><div class="${o.overdue ? 'low' : ''}"><strong>${o.overdue ? 'Overdue ' : 'Due '}${esc(dateText(o.due_date))}</strong></div>
+      <div class="muted">${o.balance_paise > 0 && o.status !== 'cancelled' ? 'Balance ' + rp(o.balance_paise) : ''}</div></div></div>
+      ${o.tailor ? `<div class="muted" style="margin-top:4px">Tailor: ${esc(o.tailor)}</div>` : ''}
+      ${open ? `<div class="row" style="margin-top:10px"><select data-status="${o.id}" style="width:auto">
+        ${['received', 'cutting', 'stitching', 'ready'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${STATUS_NAMES[s]}</option>`).join('')}</select>
+        ${o.status === 'ready' ? `<button class="primary" style="margin:0;width:auto;padding:10px 14px" data-deliver="${o.id}">Deliver</button>` : ''}</div>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start">
+          <a href="/jobsheet.html?id=${o.id}" target="_blank"><button class="ghost">Job sheet</button></a>
+          <button class="ghost" data-tailor="${o.id}">Tailor</button>
+          <button class="ghost" data-adv="${o.id}">Advance</button>
+          ${o.status === 'ready' ? `<button class="ghost" data-ready-msg="${o.id}">Tell customer</button>` : ''}
+          <button class="ghost" data-ocancel="${o.id}">Cancel</button></div>`
+      : `<div class="row" style="margin-top:8px"><span class="${o.status === 'cancelled' ? 'low' : 'good'}">${STATUS_NAMES[o.status]}</span></div>`}</div>`;
+  }).join('') : `<p class="muted">${orderScope === 'active' ? 'No open orders.' : 'Nothing delivered or cancelled yet.'}</p>`;
+}
+let otimer;
+$('oq').oninput = () => { clearTimeout(otimer); otimer = setTimeout(loadOrders, 200); };
+$('oActive').onclick = () => { orderScope = 'active'; $('oActive').classList.add('on'); $('oDone').classList.remove('on'); $('deliverPanel').innerHTML = ''; loadOrders(); };
+$('oDone').onclick = () => { orderScope = 'done'; $('oDone').classList.add('on'); $('oActive').classList.remove('on'); $('deliverPanel').innerHTML = ''; loadOrders(); };
+$('newOrderBtn').onclick = () => show('orderNew');
+
+$('orderList').onchange = async (e) => {
+  if (!e.target.dataset.status) return;
+  try { await api(`/api/orders/${e.target.dataset.status}/status`, { method: 'POST', body: { status: e.target.value } }); } catch (err) { alert(err.message); }
+  loadOrders();
+};
+$('orderList').onclick = async (e) => {
+  const d = e.target.dataset;
+  try {
+    if (d.tailor) {
+      const name = prompt('Tailor for this order?');
+      if (name === null) return;
+      const o = await api(`/api/orders/${d.tailor}`);
+      await api(`/api/orders/${d.tailor}/status`, { method: 'POST', body: { status: o.status, tailor: name } });
+      loadOrders();
+    } else if (d.adv) {
+      const amount = prompt('Advance received (₹)?');
+      if (!amount) return;
+      const method = (prompt('Paid by? cash, upi or card', 'cash') || '').toLowerCase();
+      await api(`/api/orders/${d.adv}/advance`, { method: 'POST', body: { amount, method } });
+      loadOrders();
+    } else if (d.ocancel) {
+      const reason = prompt('Why is this order being cancelled? Any advance stays as credit for the customer.');
+      if (!reason) return;
+      await api(`/api/orders/${d.ocancel}/cancel`, { method: 'POST', body: { reason } });
+      loadOrders();
+    } else if (d.readyMsg) {
+      const o = await api(`/api/orders/${d.readyMsg}`);
+      window.open(waLink(o.mobile, `Hello ${o.customer_name || ''}, your order ${o.order_no} is ready at ${settings.shop_name || 'our boutique'}.` +
+        (o.balance_paise > 0 ? ` Balance to pay: ${rp(o.balance_paise)}.` : '') + ' Please collect it at your convenience.'), '_blank');
+    } else if (d.deliver) {
+      openDeliver(await api(`/api/orders/${d.deliver}`));
+    }
+  } catch (err) { alert(err.message); }
+};
+
+function openDeliver(o) {
+  $('deliverPanel').innerHTML = `<div class="card" style="border-color:var(--brand)"><div class="row"><strong>Deliver ${esc(o.order_no)}</strong><button class="ghost" id="dvClose">Close</button></div>
+    <div class="muted">${esc(o.customer_name)} · ${esc(o.mobile)}</div>
+    <div class="row" style="margin-top:8px"><span>Order total</span><span>${rp(o.total_paise)}</span></div>
+    <div class="row"><span>Advance already paid</span><span>${rp(o.paid_paise)}</span></div>
+    <label>Discount (₹)</label><input id="dvDisc" inputmode="decimal" placeholder="0">
+    <div class="grid2"><div><label>Cash</label><input id="dvCash" inputmode="decimal"></div><div><label>UPI</label><input id="dvUpi" inputmode="decimal"></div><div><label>Card</label><input id="dvCard" inputmode="decimal"></div></div>
+    <div class="row" style="margin-top:8px"><button class="ghost" data-dfull="dvCash">All cash</button><button class="ghost" data-dfull="dvUpi">All UPI</button><button class="ghost" data-dfull="dvCard">All card</button></div>
+    <div id="dvTotals" class="row" style="margin-top:10px"></div><div id="dvMsg"></div>
+    <button class="primary" id="dvConfirm">Make invoice and hand over</button></div>`;
+  const toPay = () => Math.max(o.total_paise - toPaise($('dvDisc').value) - o.paid_paise, 0);
+  const recalc = () => {
+    const left = toPay() - toPaise($('dvCash').value) - toPaise($('dvUpi').value) - toPaise($('dvCard').value);
+    $('dvTotals').innerHTML = `<span>To collect now</span><strong class="${left > 0 ? 'low' : left < 0 ? 'low' : 'good'}">${left === 0 ? rp(toPay()) + ' ✓' : left > 0 ? 'Still ' + rp(left) + ' unpaid → stays as a due' : 'Too much by ' + rp(-left)}</strong>`;
+  };
+  recalc();
+  const panel = $('deliverPanel');
+  panel.oninput = recalc;
+  panel.onclick = async (e) => {
+    if (e.target.id === 'dvClose') { panel.innerHTML = ''; return; }
+    if (e.target.dataset.dfull) {
+      for (const f of ['dvCash', 'dvUpi', 'dvCard']) $(f).value = '';
+      $(e.target.dataset.dfull).value = String(toPay() / 100); recalc(); return;
+    }
+    if (e.target.id !== 'dvConfirm') return;
+    const payments = [['cash', 'dvCash'], ['upi', 'dvUpi'], ['card', 'dvCard']].filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
+    $('dvConfirm').disabled = true;
+    try {
+      const done = await api(`/api/orders/${o.id}/deliver`, { method: 'POST', body: { discount: $('dvDisc').value || 0, payments } });
+      const bill = await api(`/api/bills/${done.bill.id}`);
+      const link = `${location.origin}/invoice.html?t=${done.bill.share_token}`;
+      const text = `Thank you for choosing ${settings.shop_name || 'our boutique'}.\nInvoice ${bill.invoice_no}: total ${rp(bill.total_paise)}, paid ${rp(bill.paid_paise)}` +
+        (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
+      panel.innerHTML = `<div class="msg ok"><strong>Delivered. Invoice ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>
+        <a href="${link}" target="_blank"><button class="primary" style="margin-top:0">View / print invoice</button></a>
+        <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary">Send on WhatsApp</button></a>`;
+      loadOrders();
+    } catch (err) { msg($('dvMsg'), esc(err.message)); $('dvConfirm').disabled = false; }
+  };
+  panel.scrollIntoView({ behavior: 'smooth' });
+}
+
+// ---- new order form
+let onLines = [], onCustomerId = null, onKey = crypto.randomUUID();
+const plusDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
+const newLine = () => ({ kind: 'stitching', garment: 'Blouse', descr: '', qty: 1, price: '', m: {} });
+
+function startOrder() {
+  if (!onLines.length) onLines = [newLine()];
+  if (!$('onDue').value) $('onDue').value = plusDays(7);
+  renderOnLines();
+}
+function renderOnLines() {
+  $('onLines').innerHTML = onLines.map((l, i) => `<div class="card"><div class="row"><strong>Garment ${i + 1}</strong>${onLines.length > 1 ? `<button class="ghost" data-orm="${i}">Remove</button>` : ''}</div>
+    <div class="grid2">
+      <div><label>Work</label><select data-i="${i}" data-f="kind">${Object.entries(KIND_NAMES).map(([k, v]) => `<option value="${k}" ${l.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div><label>Garment</label><select data-i="${i}" data-f="garment" data-rerender="1">${Object.keys(TEMPLATES).map((g) => `<option ${l.garment === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+      <div><label>Quantity</label><input data-i="${i}" data-f="qty" inputmode="numeric" value="${l.qty}"></div>
+      <div><label>Price each (with GST)</label><input data-i="${i}" data-f="price" inputmode="decimal" value="${esc(l.price)}"></div>
+    </div>
+    <label>Details</label><input data-i="${i}" data-f="descr" value="${esc(l.descr)}" placeholder="e.g. maggam work on sleeves, deep back neck">
+    ${TEMPLATES[l.garment].length ? `<div class="row" style="margin-top:12px"><strong>Measurements (inches)</strong><button class="ghost" data-last="${i}">Use last</button></div>
+    <div class="grid2">${TEMPLATES[l.garment].map((name) => `<div><label>${esc(name)}</label><input data-i="${i}" data-m="${esc(name)}" inputmode="decimal" value="${esc(l.m[name] ?? '')}"></div>`).join('')}</div>` : ''}</div>`).join('');
+  renderOnTotals();
+}
+function renderOnTotals() {
+  const total = onLines.reduce((a, l) => a + toPaise(l.price) * (Number(l.qty) || 0), 0);
+  const adv = toPaise($('onCash').value) + toPaise($('onUpi').value) + toPaise($('onCard').value);
+  $('onTotals').innerHTML = `<div class="card"><div class="row price"><span>Order total</span><span>${rp(total)}</span></div>
+    <div class="row ${total - adv < 0 ? 'low' : ''}"><span>Balance after advance</span><span>${rp(total - adv)}</span></div></div>`;
+}
+$('onAddLine').onclick = () => { onLines.push(newLine()); renderOnLines(); };
+$('onLines').oninput = (e) => {
+  const { i, f, m } = e.target.dataset;
+  if (i === undefined) return;
+  if (m) onLines[i].m[m] = e.target.value; else onLines[i][f] = e.target.value;
+  renderOnTotals();
+};
+$('onLines').onchange = (e) => { if (e.target.dataset.rerender) { onLines[e.target.dataset.i].m = {}; renderOnLines(); } };
+$('onLines').onclick = async (e) => {
+  if (e.target.dataset.orm !== undefined) { onLines.splice(e.target.dataset.orm, 1); renderOnLines(); }
+  if (e.target.dataset.last !== undefined) {
+    const l = onLines[e.target.dataset.last];
+    if (!onCustomerId) return msg($('onMsg'), 'Enter the customer mobile number first, so we can find their earlier measurements.');
+    const m = await api(`/api/customers/${onCustomerId}/measurements?garment=${encodeURIComponent(l.garment)}`);
+    if (!m) return msg($('onMsg'), `No earlier ${esc(l.garment)} measurements for this customer.`);
+    l.m = m; msg($('onMsg'), ''); renderOnLines();
+  }
+};
+for (const id of ['onCash', 'onUpi', 'onCard']) $(id).oninput = renderOnTotals;
+
+let otimer2;
+$('onMobile').oninput = () => {
+  clearTimeout(otimer2);
+  otimer2 = setTimeout(async () => {
+    const digits = $('onMobile').value.replace(/\D/g, '');
+    onCustomerId = null;
+    if (digits.length < 10) { $('onInfo').textContent = ''; return; }
+    const c = await api('/api/customer?mobile=' + digits);
+    if (!c) { $('onInfo').textContent = 'New customer'; return; }
+    onCustomerId = c.id;
+    if (!$('onName').value) $('onName').value = c.name;
+    $('onInfo').textContent = 'Existing customer. "Use last" will fill their earlier measurements.';
+  }, 250);
+};
+
+$('onSave').onclick = async () => {
+  const payments = [['cash', 'onCash'], ['upi', 'onUpi'], ['card', 'onCard']].filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
+  $('onSave').disabled = true;
+  try {
+    const o = await api('/api/orders', { method: 'POST', body: {
+      client_key: onKey, customer: { mobile: $('onMobile').value, name: $('onName').value }, due_date: $('onDue').value, trial_date: $('onTrial').value,
+      tailor: $('onTailor').value, material: $('onMaterial').value, notes: $('onNotes').value, payments,
+      lines: onLines.map((l) => ({ kind: l.kind, garment: l.garment, descr: l.descr, qty: l.qty, price: l.price, measurements: l.m })) } });
+    const text = `Thank you for choosing ${settings.shop_name || 'our boutique'}.\nOrder ${o.order_no}: ${o.lines.map((l) => `${l.garment} ${l.kind}`).join(', ')}.\nDelivery on ${dateText(o.due_date)}.` +
+      `\nTotal ${rp(o.total_paise)}, advance paid ${rp(o.paid_paise)}, balance ${rp(o.balance_paise)}.`;
+    $('onDone').innerHTML = `<div class="msg ok"><strong>Saved ${esc(o.order_no)}</strong> · due ${esc(dateText(o.due_date))} · balance ${rp(o.balance_paise)}</div>
+      <a href="/jobsheet.html?id=${o.id}" target="_blank"><button class="primary" style="margin-top:0">Print job sheet</button></a>
+      <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary">Send order details on WhatsApp</button></a>
+      <button class="ghost" id="newOn" style="width:100%;margin-top:12px">New order</button>`;
+    $('onSave').hidden = true; $('onSaveMsg').innerHTML = '';
+    $('newOn').onclick = () => {
+      onLines = [newLine()]; onCustomerId = null; onKey = crypto.randomUUID();
+      for (const id of ['onMobile', 'onName', 'onTrial', 'onTailor', 'onNotes', 'onCash', 'onUpi', 'onCard']) $(id).value = '';
+      $('onDue').value = plusDays(7); $('onInfo').textContent = ''; $('onDone').innerHTML = ''; $('onSave').hidden = false; $('onMsg').innerHTML = '';
+      renderOnLines();
+    };
+  } catch (e) {
+    msg($('onSaveMsg'), esc(e.message));
+  } finally {
+    $('onSave').disabled = false;
+  }
+};
+
+// ================= RETURNS and EXCHANGES =================
+let rtBill = null, rtSel = {}, rtMode = 'refund', rtLate = false, rtKey = crypto.randomUUID(), rtNew = [], rtDone = false;
+$('goReturns').onclick = () => show('returns');
+
+let rtTimer;
+$('rtQ').oninput = () => { clearTimeout(rtTimer); rtTimer = setTimeout(searchBills, 250); };
+async function searchBills() {
+  const bills = (await api('/api/bills?q=' + encodeURIComponent($('rtQ').value))).filter((b) => b.status === 'active');
+  $('rtResults').innerHTML = bills.map((b) => `<div class="card"><div class="row"><div><strong>${esc(b.invoice_no)}</strong>
+    <div class="muted">${esc(b.customer_name || b.mobile || 'Walk-in')} · ${esc(b.created_at.slice(0, 10))}</div></div>
+    <div style="text-align:right"><div class="price">${rp(b.total_paise)}</div><button class="ghost" data-pick="${b.id}" style="margin-top:6px">Select</button></div></div></div>`).join('')
+    || '<p class="muted">No matching bills.</p>';
+}
+$('rtResults').onclick = (e) => { if (e.target.dataset.pick) selectBill(Number(e.target.dataset.pick)); };
+$('rtOther').onclick = () => { rtBill = null; $('rtBill').hidden = true; $('rtFind').hidden = false; $('rtMsg').innerHTML = ''; searchBills(); };
+
+async function selectBill(id) {
+  rtBill = await api('/api/bills/' + id);
+  rtSel = {}; rtNew = []; rtLate = false; rtMode = 'refund'; rtKey = crypto.randomUUID(); rtDone = false;
+  for (const f of ['rtReason', 'xpCash', 'xpUpi', 'xpCard', 'rfCash', 'rfUpi', 'rfCard']) $(f).value = '';
+  $('rtFind').hidden = true; $('rtBill').hidden = false; $('rtDone').innerHTML = ''; $('rtSave').hidden = false; $('rtMsg').innerHTML = '';
+  setMode('refund'); renderReturnLines();
+}
+function setMode(m) {
+  rtMode = m;
+  $('rtModeRefund').classList.toggle('on', m === 'refund'); $('rtModeEx').classList.toggle('on', m === 'exchange');
+  $('rtExBox').hidden = m !== 'exchange';
+  renderReturnSummary();
+}
+$('rtModeRefund').onclick = () => setMode('refund');
+$('rtModeEx').onclick = () => setMode('exchange');
+
+function renderReturnLines() {
+  const b = rtBill;
+  $('rtHead').innerHTML = `<div class="card"><div class="row"><div><strong>${esc(b.invoice_no)}</strong>
+    <div class="muted">${esc(b.customer ? (b.customer.name || b.customer.mobile) : 'Walk-in customer')} · ${esc(b.created_at.slice(0, 10))}</div></div>
+    <div style="text-align:right"><div class="price">${rp(b.total_paise)}</div>${b.due_paise > 0 ? `<div class="low">Still owes ${rp(b.due_paise)}</div>` : ''}</div></div></div>`;
+  $('rtLines').innerHTML = b.lines.map((l) => {
+    const left = l.qty - l.returned_qty;
+    const head = `<div class="row"><div><strong>${esc(l.name)}</strong><div class="muted">${esc(l.descr)}</div></div><div class="price">${rp(l.gross_paise)}</div></div>`;
+    if (l.item_id === null) return `<div class="card">${head}<div class="muted" style="margin-top:6px">Stitching and embroidery work cannot be returned.</div></div>`;
+    if (left <= 0) return `<div class="card">${head}<div class="muted" style="margin-top:6px">Fully returned.</div></div>`;
+    return `<div class="card">${head}<div class="muted">Bought ${l.qty}${l.returned_qty ? `, already returned ${l.returned_qty}` : ''}</div>
+      <div class="grid2" style="margin-top:6px"><div><label>Return how many?</label><input data-rl="${l.id}" data-f="qty" inputmode="numeric" placeholder="0 to ${left}" value="${rtSel[l.id]?.qty ?? ''}"></div>
+      <div><label>Condition (damaged stays off the shelf)</label><select data-rl="${l.id}" data-f="condition"><option value="resalable" ${rtSel[l.id]?.condition !== 'damaged' ? 'selected' : ''}>Resalable</option><option value="damaged" ${rtSel[l.id]?.condition === 'damaged' ? 'selected' : ''}>Damaged</option></select></div></div></div>`;
+  }).join('');
+  renderReturnSummary();
+}
+$('rtLines').oninput = (e) => {
+  const id = e.target.dataset.rl;
+  if (!id) return;
+  rtSel[id] = rtSel[id] ?? { qty: '', condition: 'resalable' };
+  rtSel[id][e.target.dataset.f] = e.target.value;
+  renderReturnSummary();
+};
+
+// New items for an exchange
+let rtNewTimer;
+$('rtFindNew').oninput = () => {
+  clearTimeout(rtNewTimer);
+  rtNewTimer = setTimeout(async () => {
+    const q = $('rtFindNew').value.trim();
+    if (!q) { $('rtNewResults').innerHTML = ''; return; }
+    const items = await api('/api/items?q=' + encodeURIComponent(q));
+    $('rtNewResults')._items = items;
+    $('rtNewResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
+      <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold') : i.qty + ' in stock'}</div></div>
+      ${i.kind === 'piece' && i.qty < 1 ? '' : `<button class="ghost" data-xadd="${i.id}">Add</button>`}</div></div>`).join('') || '<p class="muted">No match.</p>';
+  }, 200);
+};
+$('rtNewResults').onclick = (e) => {
+  const id = Number(e.target.dataset.xadd);
+  if (!id) return;
+  const item = $('rtNewResults')._items.find((i) => i.id === id);
+  const line = rtNew.find((l) => l.item.id === id);
+  if (line) { if (item.kind === 'variant') line.qty++; } else rtNew.push({ item, qty: 1 });
+  $('rtFindNew').value = ''; $('rtNewResults').innerHTML = '';
+  renderNewLines();
+};
+function renderNewLines() {
+  $('rtNewLines').innerHTML = rtNew.map((l, n) => `<div class="card"><div class="row"><div><strong>${esc(l.item.name)}</strong><div class="muted">${esc(describe(l.item))}</div></div>
+    <div class="price">${rp(l.item.price_paise * l.qty)}</div></div>
+    <div class="row" style="margin-top:8px"><span class="muted">${rupees(l.item.price)} each</span><span><button class="ghost" data-xdec="${n}">−</button>
+    <strong style="padding:0 8px">${l.qty}</strong>${l.item.kind === 'variant' ? `<button class="ghost" data-xinc="${n}">+</button>` : ''}</span></div></div>`).join('');
+  renderReturnSummary();
+}
+$('rtNewLines').onclick = (e) => {
+  const d = e.target.dataset;
+  if (d.xinc !== undefined) rtNew[d.xinc].qty++;
+  else if (d.xdec !== undefined) { if (--rtNew[d.xdec].qty < 1) rtNew.splice(d.xdec, 1); }
+  else return;
+  renderNewLines();
+};
+
+// Working out the money. The server does the real calculation; this is the preview.
+function calcReturn() {
+  let credit = 0;
+  for (const l of rtBill.lines) {
+    const q = Number(rtSel[l.id]?.qty);
+    if (q > 0 && l.item_id !== null) credit += Math.round((l.gross_paise * q) / l.qty);
+  }
+  const clears = Math.min(credit, Math.max(0, rtBill.due_paise));
+  const remaining = credit - clears;
+  const newTotal = rtMode === 'exchange' ? rtNew.reduce((a, l) => a + l.item.price_paise * l.qty, 0) : 0;
+  const applied = Math.min(remaining, newTotal);
+  return { credit, clears, remaining, newTotal, applied, payNow: newTotal - applied, leftover: remaining - applied };
+}
+function renderReturnSummary() {
+  if (!rtBill) return;
+  const c = calcReturn();
+  $('rtSummary').innerHTML = c.credit ? `<div class="card"><div class="row"><span>Credit for returned items</span><strong>${rp(c.credit)}</strong></div>
+    ${c.clears ? `<div class="row muted"><span>Clears what they still owe</span><span>−${rp(c.clears)}</span></div>` : ''}
+    ${rtMode === 'exchange' ? `<div class="row"><span>New items</span><span>${rp(c.newTotal)}</span></div>
+      <div class="row muted"><span>Credit used on new items</span><span>−${rp(c.applied)}</span></div>
+      <div class="row" style="margin-top:4px"><strong>${c.payNow > 0 ? 'Customer pays' : 'Nothing to pay'}</strong><strong style="font-size:18px">${c.payNow > 0 ? rp(c.payNow) : ''}</strong></div>` : ''}
+    ${c.leftover > 0 ? `<div class="row good" style="margin-top:4px"><strong>Owed to the customer</strong><strong style="font-size:18px">${rp(c.leftover)}</strong></div>` : ''}</div>`
+    : '<p class="muted">Enter how many of each item are coming back.</p>';
+  $('rtPayBox').hidden = !(rtMode === 'exchange' && c.payNow > 0);
+  $('rtRefundBox').hidden = !(c.leftover > 0);
+  $('rtRefundHint').textContent = rtBill.customer
+    ? 'Refund some or all now. Whatever you do not refund stays as store credit on their account.'
+    : 'This was a walk-in sale with no customer record, so the full amount must be refunded now.';
+}
+$('rtRefundBox').onclick = (e) => {
+  if (!e.target.dataset.rfull) return;
+  for (const f of ['rfCash', 'rfUpi', 'rfCard']) $(f).value = '';
+  $(e.target.dataset.rfull).value = String(calcReturn().leftover / 100);
+};
+
+const pick = (pairs) => pairs.filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
+$('rtSave').onclick = async () => {
+  if (rtDone) return; // already saved; a stray tap must not make a second return
+  const lines = Object.entries(rtSel).filter(([, v]) => Number(v.qty) > 0).map(([id, v]) => ({ bill_line_id: Number(id), qty: Number(v.qty), condition: v.condition }));
+  const base = { client_key: rtKey, bill_id: rtBill.id, reason: $('rtReason').value, lines, late_ok: rtLate,
+    refunds: $('rtRefundBox').hidden ? [] : pick([['cash', 'rfCash'], ['upi', 'rfUpi'], ['card', 'rfCard']]) };
+  $('rtSave').disabled = true;
+  try {
+    let cn, bill = null;
+    if (rtMode === 'exchange') {
+      if (!rtNew.length) throw new Error('Add the items the customer is taking.');
+      const res = await api('/api/exchanges', { method: 'POST', body: { ...base,
+        new_bill: { lines: rtNew.map((l) => ({ item_id: l.item.id, qty: l.qty })), payments: pick([['cash', 'xpCash'], ['upi', 'xpUpi'], ['card', 'xpCard']]) } } });
+      cn = res.credit_note; bill = res.bill;
+    } else {
+      cn = await api('/api/returns', { method: 'POST', body: base });
+    }
+    finishReturn(cn, bill);
+  } catch (e) {
+    const late = /return period/.test(e.message);
+    msg($('rtSaveMsg'), esc(e.message) + (late ? '<div style="margin-top:8px"><button class="ghost" id="rtLateBtn">Allow this late return</button></div>' : ''));
+    if (late) $('rtLateBtn').onclick = () => { rtLate = true; $('rtSaveMsg').innerHTML = ''; $('rtSave').click(); };
+  } finally {
+    $('rtSave').disabled = false;
+  }
+};
+
+function finishReturn(cn, bill) {
+  const cnLink = `${location.origin}/creditnote.html?t=${cn.share_token}`;
+  const refunded = cn.refunds.reduce((a, r) => a + r.amount_paise, 0);
+  const applied = cn.applied.reduce((a, r) => a + r.amount_paise, 0);
+  const invLink = bill ? `${location.origin}/invoice.html?t=${bill.share_token}` : '';
+  const text = `${settings.shop_name || 'Our boutique'}: credit note ${cn.cn_no} for ${rp(cn.total_paise)} against invoice ${cn.invoice_no}.` +
+    (refunded ? ` Refunded ${rp(refunded)}.` : '') + (cn.store_credit_paise > 0 ? ` ${rp(cn.store_credit_paise)} is kept as credit on your account.` : '') +
+    (bill ? ` New invoice ${bill.invoice_no}: ${invLink}` : '') + `\nCredit note: ${cnLink}`;
+  const wa = cn.mobile ? `https://wa.me/91${cn.mobile}?text=${encodeURIComponent(text)}` : '';
+  $('rtDone').innerHTML = `<div class="msg ok"><strong>Saved ${esc(cn.cn_no)}</strong> · credit ${rp(cn.total_paise)}
+    ${applied ? `<div>${rp(applied)} used against ${esc(cn.applied.map((a) => a.invoice_no).join(', '))}</div>` : ''}
+    ${refunded ? `<div>${rp(refunded)} refunded to the customer</div>` : ''}
+    ${cn.store_credit_paise > 0 ? `<div>${rp(cn.store_credit_paise)} kept as store credit</div>` : ''}
+    ${bill ? `<div>New invoice <strong>${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>` : ''}</div>
+    <a href="${cnLink}" target="_blank"><button class="primary" style="margin-top:0">View / print credit note</button></a>
+    ${bill ? `<a href="${invLink}" target="_blank"><button class="primary">View / print new invoice</button></a>` : ''}
+    ${wa ? `<a href="${wa}" target="_blank"><button class="primary">Send on WhatsApp</button></a>` : ''}`;
+  $('rtSave').hidden = true; $('rtSaveMsg').innerHTML = '';
+  rtDone = true;
+}
+
+// ================= REPORTS =================
+$('openReports').onclick = () => show('reports');
+$('rpBack').onclick = () => show('shop');
+
+const ymd = (d) => d.toLocaleDateString('en-CA');
+function presetRange(p) {
+  const t = new Date(), y = t.getFullYear(), m = t.getMonth();
+  if (p === 'today') return [ymd(t), ymd(t)];
+  if (p === 'week') { const s = new Date(t); s.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return [ymd(s), ymd(t)]; } // weeks start on Monday
+  if (p === 'month') return [ymd(new Date(y, m, 1)), ymd(t)];
+  if (p === 'lastmonth') return [ymd(new Date(y, m - 1, 1)), ymd(new Date(y, m, 0))];
+  if (p === 'fy') return [ymd(new Date(m >= 3 ? y : y - 1, 3, 1)), ymd(t)]; // Indian financial year starts 1 April
+}
+let rpPreset = 'month';
+document.querySelectorAll('#rpChips button').forEach((btn) => {
+  btn.onclick = () => {
+    rpPreset = btn.dataset.p;
+    document.querySelectorAll('#rpChips button').forEach((x) => x.classList.toggle('on', x === btn));
+    $('rpCustom').hidden = rpPreset !== 'custom';
+    if (rpPreset !== 'custom') loadReport();
+  };
+});
+$('rpFrom').onchange = $('rpTo').onchange = () => { if ($('rpFrom').value && $('rpTo').value) loadReport(); };
+
+const sec = (title, body, note = '') => `<div class="card"><strong>${title}</strong>${note ? `<div class="muted">${note}</div>` : ''}${body}</div>`;
+const trow = (cells, cls = '') => `<tr class="${cls}">${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
+const thead = (cols) => `<tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr>`;
+const dshort = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+async function loadReport() {
+  // Reports always show two decimals so the columns line up like an accounts sheet.
+  const rp = (p) => '₹' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  let from, to;
+  if (rpPreset === 'custom') { from = $('rpFrom').value; to = $('rpTo').value; if (!from || !to) { $('rpBody').innerHTML = '<p class="muted">Choose both dates.</p>'; return; } }
+  else [from, to] = presetRange(rpPreset);
+  msg($('rpMsg'), '');
+  let r;
+  try { r = await api(`/api/reports?from=${from}&to=${to}`); } catch (e) { $('rpBody').innerHTML = ''; return msg($('rpMsg'), esc(e.message)); }
+  const s = r.sales, g = r.gst, ot = g.output_total;
+  const maxDay = Math.max(1, ...r.daily.map((d) => Math.abs(d.net_sales_paise)));
+
+  const sales = sec(`Sales, ${esc(dshort(from))} to ${esc(dshort(to))}`, `
+    <div class="big">${rp(s.net_sales_paise)}</div><div class="muted">net of returns</div>
+    <table class="t">${trow(['Bills', s.bills])}${trow(['Sales before returns', rp(s.sales_paise)])}${trow(['Discounts given', rp(s.discount_paise)])}
+      ${trow([`Returns (${s.returns})`, '−' + rp(s.returns_paise)])}${s.cancelled_bills ? trow(['Cancelled bills', s.cancelled_bills]) : ''}</table>`);
+
+  const money = r.money.length ? sec('Money in and out', `<table class="t">${thead(['', 'Received', 'Refunded', 'Paid suppliers'])}
+    ${r.money.map((m) => trow([esc(m.method.toUpperCase()), rp(m.received_paise), m.refunded_paise ? rp(m.refunded_paise) : '–', m.paid_to_suppliers_paise ? rp(m.paid_to_suppliers_paise) : '–'])).join('')}</table>`) : '';
+
+  const daily = r.daily.length > 1 ? sec('Day by day', r.daily.map((d) => `<div class="row" style="margin-top:8px;gap:10px"><span style="width:52px" class="muted">${esc(dshort(d.date))}</span>
+    <div style="flex:1"><div class="bar" style="width:${Math.max(2, Math.round((Math.abs(d.net_sales_paise) / maxDay) * 100))}%;${d.net_sales_paise < 0 ? 'background:var(--bad)' : ''}"></div></div>
+    <strong style="min-width:84px;text-align:right">${rp(d.net_sales_paise)}</strong></div>`).join('')) : '';
+
+  const net = g.net_payable_paise;
+  const gst = sec('GST summary', `
+    <div class="muted" style="margin-top:6px">Output tax: GST on what you sold, less credit notes</div>
+    <table class="t">${thead(['Rate', 'Taxable', 'CGST', 'SGST', 'IGST'])}
+      ${g.output_by_rate.map((x) => trow([x.rate + '%', rp(x.taxable_paise), rp(x.cgst_paise), rp(x.sgst_paise), rp(x.igst_paise)])).join('') || trow(['No sales', '', '', '', ''])}
+      ${trow(['Total', rp(ot.taxable_paise), rp(ot.cgst_paise), rp(ot.sgst_paise), rp(ot.igst_paise)], 'tot')}</table>
+    <div class="muted" style="margin-top:14px">Input tax: GST on supplier bills dated in this period</div>
+    <table class="t">${thead(['Rate', 'Taxable', 'GST paid'])}
+      ${g.input_by_rate.map((x) => trow([x.rate + '%', rp(x.taxable_paise), rp(x.gst_paise)])).join('') || trow(['No supplier bills', '', ''])}
+      ${trow(['Total', rp(g.purchases.taxable_paise), rp(g.purchases.gst_paise)], 'tot')}</table>
+    <div class="card" style="background:${net > 0 ? '#fdecea' : '#e7f5ee'};margin-top:14px"><div class="row"><span>Output tax</span><span>${rp(g.output_tax_paise)}</span></div>
+      <div class="row"><span>Input tax</span><span>−${rp(g.input_tax_paise)}</span></div>
+      <div class="row price"><span>${net > 0 ? 'GST to pay' : 'Input tax is higher by'}</span><span>${rp(Math.abs(net))}</span></div></div>
+    <p class="muted">A working summary for your accountant, not a GST return. It does not check which input tax you may claim.</p>
+    <details><summary>HSN / SAC summary</summary><table class="t">${thead(['HSN', 'Rate', 'Qty', 'Taxable', 'Tax'])}
+      ${g.hsn.map((x) => trow([esc(x.hsn), x.rate + '%', x.qty, rp(x.taxable_paise), rp(x.cgst_paise + x.sgst_paise + x.igst_paise)])).join('')}</table></details>`);
+
+  const top = r.top.length ? sec('Best sellers', `<table class="t">${thead(['Item', 'Sold', 'Value'])}
+    ${r.top.map((t) => trow([esc(t.name) + (t.descr ? `<div class="muted">${esc(t.descr)}</div>` : ''), t.qty, rp(t.amount_paise)])).join('')}</table>`, 'After returns') : '';
+  const cats = r.categories.length ? sec('By category', `<table class="t">${thead(['Category', 'Qty', 'Value'])}
+    ${r.categories.map((c) => trow([esc(c.category), c.qty, rp(c.amount_paise)])).join('')}</table>`) : '';
+  const dmg = r.damaged.length ? sec('Damaged returns (not back on the shelf)', `<table class="t">${thead(['Item', 'Qty', 'Value'])}
+    ${r.damaged.map((d) => trow([esc(d.name) + (d.descr ? `<div class="muted">${esc(d.descr)}</div>` : ''), d.qty, rp(d.amount_paise)])).join('')}</table>`) : '';
+
+  const st = r.stock;
+  const stock = sec('Stock right now', `<table class="t">${trow(['Pieces in stock', st.units])}${trow(['Worth at cost', rp(st.cost_paise)])}${trow(['Worth at selling price', rp(st.retail_paise)])}
+    ${trow(['Possible margin', rp(st.retail_paise - st.cost_paise)])}</table>
+    ${st.items_without_cost ? `<p class="muted">${st.items_without_cost} item(s) have no cost recorded yet, so the cost figure is low. Costs fill in when you receive a supplier bill.</p>` : ''}
+    ${st.attention.length ? `<div class="muted" style="margin-top:8px">Needs attention</div><table class="t">${st.attention.map((x) => trow([esc(x.name) + (x.descr ? `<div class="muted">${esc(x.descr)}</div>` : ''), x.qty < 0 ? `<span class="low">${x.qty} · recount</span>` : '<span class="low">Out of stock</span>'])).join('')}</table>` : ''}`,
+    'This is as of today, not for the chosen dates');
+
+  const d = r.dues;
+  const dues = sec('Owed and owing, as of today', `<table class="t">${trow([`Customers owe you (${d.customers_owing})`, rp(d.customers_owe_paise)])}
+    ${trow([`Held for customers (${d.customers_holding})`, rp(d.held_for_customers_paise)])}${trow([`You owe suppliers (${d.suppliers_owed})`, rp(d.owed_to_suppliers_paise)])}</table>`);
+
+  const sw = r.stitching;
+  const stitch = sw.open.length ? sec('Stitching orders in progress', `<table class="t">${sw.open.map((x) => trow([esc(x.status), x.orders + ' order(s)', rp(x.value_paise)])).join('')}</table>
+    <div class="row muted" style="margin-top:6px"><span>${sw.overdue ? `<span class="low">${sw.overdue} overdue</span>` : 'None overdue'}</span><span>Advances held ${rp(sw.advances_held_paise)}</span></div>`) : '';
+
+  const q = `from=${from}&to=${to}`;
+  const downloads = sec('Download for your accountant', `<p class="muted">Opens in Excel.</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px;justify-content:flex-start">
+      <a href="/api/reports/gst-summary.csv?${q}"><button class="ghost">GST summary</button></a>
+      <a href="/api/reports/sales-register.csv?${q}"><button class="ghost">Sales register</button></a>
+      <a href="/api/reports/purchase-register.csv?${q}"><button class="ghost">Purchase register</button></a></div>`);
+
+  $('rpBody').innerHTML = sales + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
+}

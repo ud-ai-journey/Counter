@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credit note</title>
+<style>
+  body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #241a20; background: #f6f2f4; }
+  .page { max-width: 720px; margin: 0 auto; background: #fff; padding: 20px; }
+  h1 { margin: 0; font-size: 22px; } .muted { color: #6f6169; }
+  .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid #7a1f4d; padding-bottom: 10px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { padding: 6px 4px; border-bottom: 1px solid #eee; text-align: right; vertical-align: top; }
+  th:first-child, td:first-child { text-align: left; } th { font-size: 12px; color: #6f6169; }
+  .totals { margin-left: auto; width: 300px; max-width: 100%; margin-top: 10px; }
+  .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
+  .grand { font-weight: 700; font-size: 18px; border-top: 2px solid #241a20; margin-top: 4px; padding-top: 6px !important; }
+  button { padding: 10px 16px; font-size: 15px; margin: 12px 0 0; }
+  @media (max-width: 600px) { .page { padding: 12px; } table { font-size: 11px; } th, td { padding: 5px 2px; } h1 { font-size: 19px; } }
+  @media print { body { background: #fff; } button { display: none; } .page { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="page" id="page">Loading…</div>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const r = (p) => '₹' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const token = new URLSearchParams(location.search).get('t') || '';
+fetch('/api/credit-note/' + encodeURIComponent(token)).then(async (res) => {
+  const c = await res.json();
+  if (!res.ok) throw new Error(c.error);
+  const s = c.shop, inter = !!c.interstate;
+  const rows = c.lines.map((l) => `<tr><td>${esc(l.name)}<div class="muted">${esc(l.descr)}${l.hsn ? ' · HSN ' + esc(l.hsn) : ''}</div><div>${l.qty} returned</div></td>
+    <td>${r(l.taxable_paise)}</td><td>${l.gst_rate}%</td>${inter ? `<td>${r(l.igst_paise)}</td>` : `<td>${r(l.cgst_paise)}</td><td>${r(l.sgst_paise)}</td>`}<td>${r(l.amount_paise)}</td></tr>`).join('');
+  document.getElementById('page').innerHTML = `
+    <div class="top"><div><h1>${esc(s.shop_name)}</h1><div class="muted">${esc(s.address)}${s.phone ? '<br>Phone ' + esc(s.phone) : ''}</div>
+      ${s.gstin ? `<div>GSTIN: <strong>${esc(s.gstin)}</strong></div>` : ''}</div>
+      <div style="text-align:right"><strong>CREDIT NOTE</strong><div>${esc(c.cn_no)}</div><div class="muted">${esc(c.created_at.slice(0, 10))}</div>
+      <div class="muted">Against invoice ${esc(c.invoice_no)}</div></div></div>
+    ${c.mobile ? `<p>Issued to: <strong>${esc(c.customer_name || 'Customer')}</strong> · ${esc(c.mobile)}</p>` : '<p class="muted">Walk-in customer</p>'}
+    <div class="scroll"><table><tr><th>Item</th><th>Taxable</th><th>GST</th>${inter ? '<th>IGST</th>' : '<th>CGST</th><th>SGST</th>'}<th>Amount</th></tr>${rows}</table></div>
+    <div class="totals"><div class="grand"><span>Credit total</span><span>${r(c.total_paise)}</span></div>
+      ${c.applied.map((a) => `<div><span>Used against ${esc(a.invoice_no)}</span><span>${r(a.amount_paise)}</span></div>`).join('')}
+      ${c.refunds.map((f) => `<div><span>Refunded by ${esc(f.method)}</span><span>${r(f.amount_paise)}</span></div>`).join('')}
+      ${c.store_credit_paise > 0 ? `<div><strong>Kept as store credit</strong><strong>${r(c.store_credit_paise)}</strong></div>` : ''}</div>
+    <p class="muted" style="margin-top:16px">Reason: ${esc(c.reason)}. Tax reversed: ${inter ? 'IGST ' + r(c.igst_paise) : 'CGST ' + r(c.cgst_paise) + ' + SGST ' + r(c.sgst_paise)}.</p>
+    <button onclick="print()">Print</button>`;
+}).catch((e) => { document.getElementById('page').textContent = e.message; });
+</script>
+</body>
+</html>
