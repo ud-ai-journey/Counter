@@ -232,14 +232,17 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/items$/, 'user', (c) => hideCost(c.user, api.listItems(c.url.searchParams.get('q') ?? ''))],
     ['GET', /^\/api\/lookup$/, 'user', (c) => hideCost(c.user, api.lookup(c.url.searchParams.get('code') ?? ''))],
     ['GET', /^\/api\/settings$/, 'user', () => billing.getSettings(db)],
-    ['POST', /^\/api\/bills$/, 'user', async (c) => { const body = await c.body(); const b = limited(c, () => billing.createBill(db, body, undefined, c.user)); madeBy('bills', b.id, c.user); return [201, b]; }],
+    ['POST', /^\/api\/bills$/, 'user', async (c) => { const body = await c.body();
+      // Work lines and order advances belong to delivering an order. Accepting them here would let a hand-made request bill any price, or use another order's advance.
+      if (body.service_lines !== undefined || body.order_id !== undefined) throw new Bad('Bill work through its order: open the order and press Deliver');
+      const b = limited(c, () => billing.createBill(db, body, undefined, c.user)); madeBy('bills', b.id, c.user); return [201, b]; }],
     ['GET', /^\/api\/bills$/, 'user', (c) => billing.listBills(db, c.url.searchParams.get('q') ?? '')],
     ['GET', /^\/api\/bills\/(\d+)$/, 'user', (c) => billing.getBill(db, id(c.m))],
     ['GET', /^\/api\/customers$/, 'user', (c) => billing.listCustomers(db, c.url.searchParams.get('q') ?? '')],
     ['GET', /^\/api\/customer$/, 'user', (c) => billing.findCustomer(db, c.url.searchParams.get('mobile') ?? '')],
     ['POST', /^\/api\/customers\/(\d+)\/payments$/, 'user', async (c) => [201, billing.receivePayment(db, id(c.m), await c.body())],
       (c) => `Payment from customer #${id(c.m)}: ${c.bodyText}`],
-    ['POST', /^\/api\/orders$/, 'user', async (c) => { const o = orders.createOrder(db, await c.body()); madeBy('orders', o.id, c.user); return [201, o]; }],
+    ['POST', /^\/api\/orders$/, 'user', async (c) => { const body = await c.body(); const o = limited(c, () => orders.createOrder(db, body, undefined, c.user)); madeBy('orders', o.id, c.user); return [201, o]; }],
     ['GET', /^\/api\/orders$/, 'user', (c) => orders.listOrders(db, { scope: c.url.searchParams.get('scope') ?? 'active', q: c.url.searchParams.get('q') ?? '' })],
     ['GET', /^\/api\/orders\/(\d+)$/, 'user', (c) => orders.getOrder(db, id(c.m))],
     ['PUT', /^\/api\/orders\/(\d+)$/, 'user', async (c) => orders.updateOrder(db, id(c.m), await c.body())],

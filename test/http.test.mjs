@@ -700,3 +700,72 @@ test('biller refund limit: a daily total stops many small refunds adding up', as
   assert.equal((await s.owner.put('/api/settings', { biller_max_refund_day: 4000 })).status, 200);
   assert.equal((await back()).status, 201, 'the owner raising the day total lets it through');
 });
+
+// ---- minimum prices for stitching and embroidery work
+const order = (who, garment, price, extra = {}) => who.post('/api/orders', { client_key: crypto.randomUUID(), customer: { mobile: '9848012345', name: 'Lakshmi' },
+  due_date: '2099-01-01', lines: [{ kind: 'stitching', garment, price, ...extra }] });
+
+test('minimum prices: a biller cannot go below the owner\'s minimum, can go above, the owner is not limited, and a refusal saves nothing', async () => {
+  const s = await seeded();
+  assert.equal((await order(s.biller, 'Blouse', 1)).status, 201, 'with no minimums set, nothing stops a price (the owner is told so on screen)');
+  const set = await s.owner.put('/api/settings', { price_floors: [{ garment: 'Blouse', kind: 'stitching', min: 600 }, { garment: 'Any', kind: 'stitching', min: 300 }, { garment: 'Blouse', kind: 'embroidery', min: 1500 }] });
+  assert.equal(set.status, 200);
+  const orders = () => s.db.prepare('select count(*) as n from orders').get().n;
+  const before = orders();
+  const low = await order(s.biller, 'Blouse', 599);
+  assert.equal(low.status, 403); assert.equal(low.data.code, 'limit'); assert.match(low.data.error, /less than ₹600 for blouse stitching/);
+  assert.equal(orders(), before, 'a refused order saves nothing');
+  assert.equal((await order(s.biller, 'Blouse', 600)).status, 201, 'exactly the minimum is fine');
+  assert.equal((await order(s.biller, 'Blouse', 2500)).status, 201, 'more is fine: heavy work costs more');
+  assert.equal((await order(s.biller, 'blouse', 400)).status, 403, 'capital letters do not matter (400 is over the "Any" minimum, under Blouse\'s own)');
+  assert.equal((await order(s.biller, ' BLOUSE ', 400)).status, 403, 'spaces do not matter either');
+  assert.equal((await order(s.biller, 'Kurti', 299)).status, 403, '"Any" covers the other garments');
+  assert.equal((await order(s.biller, 'Kurti', 300)).status, 201);
+  assert.equal((await order(s.biller, 'Blouse', 1000, { kind: 'embroidery' })).status, 403, 'each kind of work has its own minimum');
+  assert.equal((await order(s.biller, 'Blouse', 100, { kind: 'alteration' })).status, 201, 'a kind with no minimum is not limited');
+  assert.equal((await order(s.biller, 'Blouse', '599.99')).status, 403, 'a text amount cannot slip under');
+  assert.equal((await order(s.owner, 'Blouse', 50)).status, 201, 'the owner is not limited');
+  // one cheap line among several stops the whole order
+  const mixed = await s.biller.post('/api/orders', { client_key: crypto.randomUUID(), customer: { mobile: '9848012345' }, due_date: '2099-01-01',
+    lines: [{ garment: 'Blouse', price: 700 }, { garment: 'Blouse', price: 10 }] });
+  assert.equal(mixed.status, 403);
+  const logged = ((await s.owner.get('/api/audit')).data.rows ?? (await s.owner.get('/api/audit')).data).filter((r) => r.action === 'limit');
+  assert.ok(logged.length >= 6); assert.equal(logged[0].user_name, 'Priya');
+});
+
+test('minimum prices: only the owner can set them, bad lists are refused whole, and a list that cannot be read stops billers instead of freeing them', async () => {
+  const s = await seeded();
+  assert.equal((await s.biller.put('/api/settings', { price_floors: [] })).status, 403);
+  const bad = [
+    'Blouse', {}, [null], [{ garment: '', kind: 'stitching', min: 5 }], [{ garment: 'Blouse', kind: 'sewing', min: 5 }],
+    [{ garment: 'Blouse', kind: 'stitching', min: -1 }], [{ garment: 'Blouse', kind: 'stitching', min: '' }], [{ garment: 'Blouse', kind: 'stitching', min: 'abc' }],
+    [{ garment: 'Blouse', kind: 'stitching', min: null }], [{ garment: 'Blouse', kind: 'stitching', min: [5] }],
+    [{ garment: 'Blouse', kind: 'stitching', min: 5 }, { garment: ' blouse ', kind: 'stitching', min: 9 }],
+    Array.from({ length: 101 }, (_, i) => ({ garment: `G${i}`, kind: 'other', min: 1 })),
+  ];
+  for (const b of bad) assert.equal((await s.owner.put('/api/settings', { price_floors: b })).status, 400, JSON.stringify(b).slice(0, 80));
+  assert.equal(s.db.prepare("select value from settings where key = 'price_floors'").get().value, '[]', 'refused lists changed nothing');
+  assert.equal((await s.owner.put('/api/settings', { price_floors: [{ garment: 'Blouse', kind: 'stitching', min: 600 }] })).status, 200);
+  s.db.prepare("update settings set value = 'not json' where key = 'price_floors'").run();
+  const blocked = await order(s.biller, 'Blouse', 5000);
+  assert.equal(blocked.status, 403); assert.match(blocked.data.error, /not set up correctly/);
+  assert.equal((await order(s.owner, 'Blouse', 5000)).status, 201, 'the owner can still work and fix it');
+});
+
+test('billers cannot bill work or order advances by hand-made request, and a biller cannot pick a lower GST rate for work', async () => {
+  const s = await seeded();
+  const hand = await s.biller.post('/api/bills', { client_key: crypto.randomUUID(), service_lines: [{ name: 'Blouse stitching', price: 1, gst_rate: 0 }], payments: [{ method: 'cash', amount: 1 }] });
+  assert.equal(hand.status, 400); assert.match(hand.data.error, /through its order/);
+  assert.equal((await s.biller.post('/api/bills', { client_key: crypto.randomUUID(), order_id: 1, lines: [{ item_id: s.item.id, qty: 1 }] })).status, 400);
+  assert.equal((await s.owner.post('/api/bills', { client_key: crypto.randomUUID(), service_lines: [{ name: 'x', price: 1 }] })).status, 400, 'no one bills work this way');
+  assert.equal(s.db.prepare('select count(*) as n from bills').get().n, 0);
+  // an exchange's new sale cannot carry work lines either
+  const sale = (await billOf(s, 1)).data;
+  const ex = await s.owner.post('/api/exchanges', { client_key: crypto.randomUUID(), bill_id: sale.id, reason: 'x', lines: [{ bill_line_id: sale.lines[0].id, qty: 1, condition: 'resalable' }],
+    refunds: [], new_bill: { lines: [{ item_id: s.item.id, qty: 1 }], service_lines: [{ name: 'Free work', price: 0, gst_rate: 0 }], payments: [] } });
+  assert.equal(ex.status, 201);
+  assert.equal(s.db.prepare("select count(*) as n from bill_lines where name = 'Free work'").get().n, 0, 'the work line was ignored');
+  // GST on work follows the shop's rate for a biller, whatever the request says; an admin may still choose
+  const lo = (await order(s.biller, 'Blouse', 1000, { gst_rate: 0 })).data, hi = (await order(s.owner, 'Blouse', 1000, { gst_rate: 12 })).data;
+  assert.equal(lo.lines[0].gst_rate, 5); assert.equal(hi.lines[0].gst_rate, 12);
+});

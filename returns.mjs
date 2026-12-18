@@ -128,7 +128,7 @@ export function createExchange(db, body, now = new Date(), actor) {
   return tx(db, () => {
     const original = db.prepare('select c.mobile, c.name from bills b left join customers c on c.id = b.customer_id where b.id = ?').get(Number(body.bill_id));
     const cnId = buildCreditNote(db, { ...body, client_key: key }, now);
-    const sale = body.new_bill ?? {};
+    const { service_lines, order_id, ...sale } = body.new_bill ?? {}; // an exchange sells shop items only; work lines and order advances come only from delivering an order
     const bill = createBill(db, {
       ...sale, client_key: `${key}:sale`, credit_note_id: cnId,
       customer: original?.mobile ? { mobile: original.mobile, name: original.name } : sale.customer,

@@ -1,6 +1,6 @@
 const randomUUID = () => crypto.randomUUID();
 import { tx } from './dbcore.mjs';
-import { checkDiscount } from './limits.mjs';
+import { checkDiscount, cleanFloors } from './limits.mjs';
 import { toPaise, splitInclusive, splitTax, allocate, financialYear, stamp } from './money.mjs';
 
 export class Bad extends Error {}
@@ -16,7 +16,7 @@ export function getSettings(db) {
 }
 
 export function saveSettings(db, body) {
-  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa', 'biller_max_discount_pct', 'biller_max_refund', 'biller_max_refund_day'];
+  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa', 'biller_max_discount_pct', 'biller_max_refund', 'biller_max_refund_day', 'price_floors'];
   const days = Number(body.return_days ?? 0);
   if (!Number.isInteger(days) || days < 0 || days > 365) throw new Bad('Return period must be a whole number of days, 0 to 365');
   const rate = Number(body.service_gst_rate ?? 0);
@@ -29,6 +29,7 @@ export function saveSettings(db, body) {
     const n = Number(body.biller_max_discount_pct);
     if (!['string', 'number'].includes(typeof body.biller_max_discount_pct) || String(body.biller_max_discount_pct).trim() === '' || !Number.isFinite(n) || n < 0 || n > 100) throw new Bad('Biller discount limit must be a percentage from 0 to 100');
   }
+  const floors = body.price_floors === undefined ? undefined : JSON.stringify(cleanFloors(body.price_floors, (m) => new Bad(m)));
   for (const k of ['biller_max_refund', 'biller_max_refund_day']) {
     if (body[k] === undefined) continue;
     const n = Number(body[k]);
@@ -41,7 +42,7 @@ export function saveSettings(db, body) {
     for (const k of allowed) {
       if (body[k] === undefined) continue;
       db.prepare('insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
-        .run(k, k === 'invoice_prefix' ? prefix : String(body[k]).trim());
+        .run(k, k === 'invoice_prefix' ? prefix : k === 'price_floors' ? floors : String(body[k]).trim());
     }
     return getSettings(db);
   });

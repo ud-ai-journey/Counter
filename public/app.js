@@ -343,14 +343,32 @@ async function loadShop() {
   drawSecurity();
   settings = await api('api/settings');
   for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
+  floors = floorList().map((f) => ({ ...f }));
+  drawFloors();
   look = { theme: settings.theme || 'silk', brand_color: settings.brand_color || '' };
   drawLook();
 }
+// Lowest prices for work: rows of kind, garment and amount. Blank rows are dropped when saving.
+let floors = [];
+function drawFloors() {
+  $('floorList').innerHTML = floors.map((f, i) => `<div class="card" style="margin-top:8px"><div class="grid2">
+    <div><label>Work</label><select data-fi="${i}" data-ff="kind">${Object.entries(KIND_NAMES).map(([k, v]) => `<option value="${k}" ${f.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div><label>Garment</label><select data-fi="${i}" data-ff="garment">${['Any', ...Object.keys(TEMPLATES)].map((g) => `<option ${f.garment === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+    <div><label>Lowest price (₹, with GST)</label><input data-fi="${i}" data-ff="min" inputmode="decimal" value="${esc(f.min)}"></div>
+    <div style="align-self:end"><button class="ghost" type="button" data-frm="${i}">Remove</button></div></div></div>`).join('');
+  $('floorWarn').textContent = floors.length ? '"Any" covers every garment of that kind of work; a garment you list on its own wins over "Any".'
+    : 'No lowest prices are set, so billers can charge any price for stitching and embroidery. Add some to protect your rates.';
+}
+$('floorAdd').onclick = () => { floors.push({ kind: 'stitching', garment: 'Any', min: '' }); drawFloors(); };
+$('floorList').oninput = (e) => { const { fi, ff } = e.target.dataset; if (fi !== undefined) floors[fi][ff] = e.target.value; };
+$('floorList').onclick = (e) => { if (e.target.dataset.frm !== undefined) { floors.splice(e.target.dataset.frm, 1); drawFloors(); } };
 $('saveShop').onclick = async () => {
   try {
     const body = Object.fromEntries(Object.entries(shopFields).map(([k, id]) => [k, $(id).value]));
+    body.price_floors = floors.filter((f) => String(f.min).trim() !== '');
     settings = await api('api/settings', { method: 'PUT', body: { ...body, ...look } });
     Theme.remember(settings); Theme.apply(settings);
+    floors = floorList().map((f) => ({ ...f })); drawFloors();
     msg($('shopMsg'), 'Saved.', true);
   } catch (e) { msg($('shopMsg'), esc(e.message)); }
 };
@@ -628,13 +646,24 @@ function startOrder() {
   if (!$('onDue').value) $('onDue').value = plusDays(7);
   renderOnLines();
 }
+// The owner's lowest prices for work (a list kept in settings). Billers see theirs up front; the server is what enforces it.
+function floorList() { try { const l = JSON.parse(settings.price_floors || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+function floorFor(garment, kind) {
+  const all = floorList(), same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  return all.find((f) => same(f.garment, garment) && f.kind === kind) || all.find((f) => same(f.garment, 'Any') && f.kind === kind) || null;
+}
+function floorHint(l) {
+  if (isAdmin()) return '';
+  const f = floorFor(l.garment, l.kind);
+  return f ? `Lowest you can charge: ${rp(toPaise(f.min))}. For less, ask an admin.` : '';
+}
 function renderOnLines() {
   $('onLines').innerHTML = onLines.map((l, i) => `<div class="card"><div class="row"><strong>Garment ${i + 1}</strong>${onLines.length > 1 ? `<button class="ghost" data-orm="${i}">Remove</button>` : ''}</div>
     <div class="grid2">
       <div><label>Work</label><select data-i="${i}" data-f="kind">${Object.entries(KIND_NAMES).map(([k, v]) => `<option value="${k}" ${l.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div><label>Garment</label><select data-i="${i}" data-f="garment" data-rerender="1">${Object.keys(TEMPLATES).map((g) => `<option ${l.garment === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
       <div><label>Quantity</label><input data-i="${i}" data-f="qty" inputmode="numeric" value="${l.qty}"></div>
-      <div><label>Price each (with GST)</label><input data-i="${i}" data-f="price" inputmode="decimal" value="${esc(l.price)}"></div>
+      <div><label>Price each (with GST)</label><input data-i="${i}" data-f="price" inputmode="decimal" value="${esc(l.price)}"><div class="muted" data-floor="${i}">${floorHint(l)}</div></div>
     </div>
     <label>Details</label><input data-i="${i}" data-f="descr" value="${esc(l.descr)}" placeholder="e.g. maggam work on sleeves, deep back neck">
     ${TEMPLATES[l.garment].length ? `<div class="row" style="margin-top:12px"><strong>Measurements (inches)</strong><button class="ghost" data-last="${i}">Use last</button></div>
@@ -652,6 +681,7 @@ $('onLines').oninput = (e) => {
   const { i, f, m } = e.target.dataset;
   if (i === undefined) return;
   if (m) onLines[i].m[m] = e.target.value; else onLines[i][f] = e.target.value;
+  for (const el of $('onLines').querySelectorAll('[data-floor]')) el.textContent = floorHint(onLines[el.dataset.floor]);
   renderOnTotals();
 };
 $('onLines').onchange = (e) => { if (e.target.dataset.rerender) { onLines[e.target.dataset.i].m = {}; renderOnLines(); } };
