@@ -35,7 +35,8 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 |---|---|---|
 | Bill, look up items, find customers, take payments | ✓ | ✓ |
 | Stitching orders: create, update, deliver | ✓ | ✓ |
-| Returns and exchanges inside the return period | ✓ | ✓ |
+| Returns and exchanges inside the return period | ✓ | ✓, up to the refund limits below |
+| Give a discount on a bill or a delivered order | ✓ | ✓, up to the discount limit below |
 | Returns after the return period | ✓ | |
 | Cancel a bill, an order or a supplier bill | ✓ | |
 | Add products, change prices and stock, print labels | ✓ | |
@@ -44,6 +45,12 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 | **Home** (today at a glance, needs-attention list, sales by person) | ✓ | |
 | Shop settings and look and feel | ✓ | |
 | Add people, reset passwords, see the activity log | ✓ | |
+
+**Biller limits** (More → Shop details → "What billers may do"; the server enforces them, and admins are never limited):
+- *Discount:* at most a percentage of the bill (default 10%). Over it, the bill is refused and nothing is saved.
+- *Money handed back:* at most an amount per return or exchange (default ₹2,000) and per biller per day (default ₹10,000, counted from midnight India time). Cash, UPI and card are added together, so splitting a refund across methods does not get round it. Credit left on the customer's account is not counted, as no money leaves.
+- A blocked attempt is written to the activity log with the person's name. For more than a limit allows, the admin does it signed in on their own phone. There is no way to approve from the biller's phone.
+- *Not covered:* a biller still sets the price when taking a stitching or embroidery order; the discount limit applies when that order is billed.
 
 The server enforces this. Every route is listed in `server.mjs` with who may use it; a route that is not listed does not exist.
 A test walks that table and checks each route for each kind of user.

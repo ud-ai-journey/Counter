@@ -83,6 +83,9 @@ function renderCart() {
 }
 function renderTotals() {
   const sub = subtotalPaise(), total = totalPaise(), due = total - paidPaise();
+  // Billers see their limit up front, so a refusal at Save is never a surprise. The server is what enforces it.
+  const pct = Number(settings.biller_max_discount_pct);
+  $('discHint').textContent = !isAdmin() && Number.isFinite(pct) ? `You can give up to ${pct}% off${sub > 0 ? ` (${rp(Math.floor((sub * pct) / 100))} on this bill)` : ''}. For more, ask an admin.` : '';
   $('totals').innerHTML = `<div class="card"><div class="row"><span>Items</span><span>${rp(sub)}</span></div>
     ${sub !== total ? `<div class="row"><span>Discount</span><span>−${rp(sub - total)}</span></div>` : ''}
     <div class="row price"><span>Total</span><span>${rp(total)}</span></div>
@@ -319,7 +322,7 @@ $('dues').onclick = async (e) => {
 };
 
 // ================= SHOP SETTINGS =================
-const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays', tagline: 'sTagline' };
+const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays', tagline: 'sTagline', biller_max_discount_pct: 'sBillerDisc', biller_max_refund: 'sBillerRefund', biller_max_refund_day: 'sBillerRefundDay' };
 // Look and feel: the choice previews at once, and is only kept when Save is pressed.
 let look = { theme: 'silk', brand_color: '' };
 function drawLook() {
@@ -829,6 +832,9 @@ function renderReturnSummary() {
   $('rtRefundHint').textContent = rtBill.customer
     ? 'Refund some or all now. Whatever you do not refund stays as store credit on their account.'
     : 'This was a walk-in sale with no customer record, so the full amount must be refunded now.';
+  if (!isAdmin() && Number.isFinite(Number(settings.biller_max_refund))) {
+    $('rtRefundHint').textContent += ` You can hand back at most ${rp(toPaise(settings.biller_max_refund))} at a time and ${rp(toPaise(settings.biller_max_refund_day))} a day. For more, ask an admin.`;
+  }
 }
 $('rtRefundBox').onclick = (e) => {
   if (!e.target.dataset.rfull) return;

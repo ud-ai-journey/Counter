@@ -157,7 +157,7 @@ export function addAdvance(db, id, body, now = new Date()) {
 }
 
 // Handing over makes the tax invoice, in the same numbered series as product bills. Advances are deducted.
-export function deliverOrder(db, id, body, now = new Date()) {
+export function deliverOrder(db, id, body, now = new Date(), actor) {
   return tx(db, () => {
     const o = db.prepare('select * from orders where id = ?').get(id);
     if (!o) throw new Bad('Order not found');
@@ -172,7 +172,7 @@ export function deliverOrder(db, id, body, now = new Date()) {
       service_lines: lines.map((l) => ({
         name: `${l.garment} ${l.kind}`, descr: [l.descr, o.order_no].filter(Boolean).join(' · '), hsn: settings.service_hsn,
         qty: l.qty, price: l.price_paise / 100, gst_rate: l.gst_rate })),
-    }, now);
+    }, now, actor);
     db.prepare("update orders set status = 'delivered', bill_id = ? where id = ?").run(bill.id, id);
     db.prepare("insert into order_events (order_id, status) values (?, 'delivered')").run(id);
     return getOrder(db, id);

@@ -212,6 +212,13 @@ export function createApp(db, options = {}) {
   const hideCost = (u, rows) => (admin(u) ? rows : Array.isArray(rows) ? rows.map(({ last_cost_paise, ...r }) => r) : (({ last_cost_paise, ...r }) => r)(rows));
   const needAdminForLate = (u, body) => { if (body.late_ok && !admin(u)) throw new auth.Denied('Only an admin can approve a return after the return period'); };
   const id = (m) => Number(m[1]);
+  // A biller who runs into a limit is told so, and the owner can see the attempt in the activity log.
+  const limited = (c, run) => {
+    try { return run(); } catch (e) {
+      if (e instanceof auth.Denied && e.code === 'limit') auth.audit(db, c.user, 'limit', `Blocked: ${e.message} (${c.bodyText})`, now());
+      throw e;
+    }
+  };
 
   // [method, path pattern, who, handler(ctx) -> data | [status, data], audit(ctx, result) -> text or nothing]
   const ROUTES = [
@@ -225,7 +232,7 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/items$/, 'user', (c) => hideCost(c.user, api.listItems(c.url.searchParams.get('q') ?? ''))],
     ['GET', /^\/api\/lookup$/, 'user', (c) => hideCost(c.user, api.lookup(c.url.searchParams.get('code') ?? ''))],
     ['GET', /^\/api\/settings$/, 'user', () => billing.getSettings(db)],
-    ['POST', /^\/api\/bills$/, 'user', async (c) => { const b = billing.createBill(db, await c.body()); madeBy('bills', b.id, c.user); return [201, b]; }],
+    ['POST', /^\/api\/bills$/, 'user', async (c) => { const body = await c.body(); const b = limited(c, () => billing.createBill(db, body, undefined, c.user)); madeBy('bills', b.id, c.user); return [201, b]; }],
     ['GET', /^\/api\/bills$/, 'user', (c) => billing.listBills(db, c.url.searchParams.get('q') ?? '')],
     ['GET', /^\/api\/bills\/(\d+)$/, 'user', (c) => billing.getBill(db, id(c.m))],
     ['GET', /^\/api\/customers$/, 'user', (c) => billing.listCustomers(db, c.url.searchParams.get('q') ?? '')],
@@ -238,11 +245,11 @@ export function createApp(db, options = {}) {
     ['PUT', /^\/api\/orders\/(\d+)$/, 'user', async (c) => orders.updateOrder(db, id(c.m), await c.body())],
     ['POST', /^\/api\/orders\/(\d+)\/status$/, 'user', async (c) => orders.setStatus(db, id(c.m), await c.body())],
     ['POST', /^\/api\/orders\/(\d+)\/advance$/, 'user', async (c) => orders.addAdvance(db, id(c.m), await c.body()), (c) => `Advance taken on order #${id(c.m)}`],
-    ['POST', /^\/api\/orders\/(\d+)\/deliver$/, 'user', async (c) => { const o = orders.deliverOrder(db, id(c.m), await c.body()); madeBy('bills', o.bill?.id, c.user); return o; }, (c) => `Delivered order #${id(c.m)}`],
+    ['POST', /^\/api\/orders\/(\d+)\/deliver$/, 'user', async (c) => { const body = await c.body(); const o = limited(c, () => orders.deliverOrder(db, id(c.m), body, undefined, c.user)); madeBy('bills', o.bill?.id, c.user); return o; }, (c) => `Delivered order #${id(c.m)}`],
     ['GET', /^\/api\/customers\/(\d+)\/measurements$/, 'user', (c) => orders.lastMeasurements(db, id(c.m), c.url.searchParams.get('garment') ?? '')],
-    ['POST', /^\/api\/returns$/, 'user', async (c) => { const b = await c.body(); needAdminForLate(c.user, b); const cn = returns.createReturn(db, b); madeBy('credit_notes', cn.id, c.user); return [201, cn]; },
+    ['POST', /^\/api\/returns$/, 'user', async (c) => { const b = await c.body(); needAdminForLate(c.user, b); const cn = limited(c, () => returns.createReturn(db, b, undefined, c.user)); madeBy('credit_notes', cn.id, c.user); return [201, cn]; },
       (c, r) => `Return ${r.cn_no}${c.lateOk ? ' (after the return period)' : ''}`],
-    ['POST', /^\/api\/exchanges$/, 'user', async (c) => { const b = await c.body(); needAdminForLate(c.user, b); const x = returns.createExchange(db, b); madeBy('credit_notes', x.credit_note.id, c.user); if (x.bill) madeBy('bills', x.bill.id, c.user); return [201, x]; },
+    ['POST', /^\/api\/exchanges$/, 'user', async (c) => { const b = await c.body(); needAdminForLate(c.user, b); const x = limited(c, () => returns.createExchange(db, b, undefined, c.user)); madeBy('credit_notes', x.credit_note.id, c.user); if (x.bill) madeBy('bills', x.bill.id, c.user); return [201, x]; },
       (c, r) => `Exchange ${r.credit_note.cn_no}${c.lateOk ? ' (after the return period)' : ''}`],
     ['GET', /^\/api\/credit-notes$/, 'user', () => returns.listCreditNotes(db)],
 

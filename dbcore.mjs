@@ -36,7 +36,8 @@ export const SCHEMA = `
     insert or ignore into settings values ('shop_name', 'My Boutique'), ('gstin', ''), ('state', ''),
       ('address', ''), ('phone', ''), ('invoice_prefix', 'INV'),
       ('service_hsn', '9988'), ('service_gst_rate', '5'), ('next_order', '1'), ('return_days', '7'),
-      ('theme', 'tillo'), ('brand_color', ''), ('tagline', ''), ('require_2fa', 'admins');
+      ('theme', 'tillo'), ('brand_color', ''), ('tagline', ''), ('require_2fa', 'admins'),
+      ('biller_max_discount_pct', '10'), ('biller_max_refund', '2000'), ('biller_max_refund_day', '10000');
 
     create table if not exists customers (
       id integer primary key,

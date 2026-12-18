@@ -176,7 +176,7 @@
     <div id="scanMsg"></div>
     <div id="cart"></div>
     <div id="checkout" hidden>
-      <label>Discount (₹)</label><input id="disc" inputmode="decimal" placeholder="0">
+      <label>Discount (₹)</label><input id="disc" inputmode="decimal" placeholder="0"><div class="muted" id="discHint"></div>
       <div class="grid2">
         <div><label>Customer mobile</label><input id="mobile" inputmode="numeric" maxlength="14" placeholder="10 digits"></div>
         <div><label>Name</label><input id="cname"></div>
@@ -381,6 +381,11 @@
     <label>Phone</label><input id="sPhone" inputmode="tel">
     <label>Invoice prefix (1 to 4 letters)</label><input id="sPrefix" maxlength="4" autocapitalize="characters">
     <label>Return period (days)</label><input id="sReturnDays" inputmode="numeric">
+    <h2 style="margin-top:24px">What billers may do</h2>
+    <p class="muted">Billers cannot go past these. You (the admin) are never limited, so a bigger discount or refund is done by you, signed in on your own phone. Every blocked attempt shows in Activity.</p>
+    <label>Biggest discount a biller can give (% of the bill)</label><input id="sBillerDisc" inputmode="decimal" placeholder="10">
+    <label>Most money a biller can hand back in one return (₹)</label><input id="sBillerRefund" inputmode="decimal" placeholder="2000">
+    <label>Most money one biller can hand back in a day (₹)</label><input id="sBillerRefundDay" inputmode="decimal" placeholder="10000">
     <h2 style="margin-top:24px">Look and feel</h2>
     <p class="muted">Pick the colours that match your brand. This changes the app, invoices and WhatsApp pages.</p>
     <div id="themePick" class="themes"></div>

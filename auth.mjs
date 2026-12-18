@@ -2,15 +2,14 @@ import { createHash } from 'node:crypto';
 import { tx } from './dbcore.mjs';
 import { Bad } from './billing.mjs';
 import * as tf from './twofactor.mjs';
+import { Denied } from './denied.mjs';
 
 // Two roles. An admin (the owner, or one trusted manager) can do everything. A biller can bill, look things up,
 // take customer payments, handle orders and returns inside the return window, and nothing that touches
 // prices, stock counts, supplier money, reports, settings or other people's accounts.
 export const ROLES = ['admin', 'biller'];
 
-export class Denied extends Error {
-  constructor(message, status = 403, code = 'denied') { super(message); this.status = status; this.code = code; }
-}
+export { Denied };
 
 const DAY = 24 * 60 * 60 * 1000;
 export const SESSION_MS = 30 * DAY;        // sliding: every day of use extends it

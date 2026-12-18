@@ -1,5 +1,6 @@
 const randomUUID = () => crypto.randomUUID();
 import { tx } from './dbcore.mjs';
+import { checkRefund } from './limits.mjs';
 import { toPaise, splitInclusive, splitTax, financialYear, todayIST, stamp } from './money.mjs';
 import { Bad, createBill, getBill, getSettings, customerBalance } from './billing.mjs';
 
@@ -84,7 +85,7 @@ function buildCreditNote(db, body, now) {
 }
 
 // Pays money back. A customer with an account may leave the rest as store credit; a walk-in has no account, so all of it goes now.
-function recordRefunds(db, cnId, refundsIn, now) {
+function recordRefunds(db, cnId, refundsIn, now, actor) {
   const refunds = validateRefunds(refundsIn);
   const cn = db.prepare('select * from credit_notes where id = ?').get(cnId);
   const used = db.prepare('select coalesce(sum(amount_paise), 0) as n from bill_credits where credit_note_id = ?').get(cnId).n;
@@ -96,25 +97,26 @@ function recordRefunds(db, cnId, refundsIn, now) {
   } else if (asked !== open) {
     throw new Bad(`No customer is recorded on this bill, so the full ${rupees(open)} must be refunded now.`);
   }
+  checkRefund(db, actor, asked, now); // a biller's cap on money handed back, per return and per day
   for (const r of refunds) {
     db.prepare('insert into refunds (customer_id, credit_note_id, method, amount_paise, at) values (?,?,?,?,?)').run(cn.customer_id, cnId, r.method, r.amount, stamp(now));
   }
 }
 
-export function createReturn(db, body, now = new Date()) {
+export function createReturn(db, body, now = new Date(), actor) {
   const key = String(body.client_key ?? '').trim();
   if (!key) throw new Bad('Missing client_key (stops a double tap saving twice)');
   const again = db.prepare('select id from credit_notes where client_key = ?').get(key);
   if (again) return getCreditNote(db, again.id);
   return tx(db, () => {
     const cnId = buildCreditNote(db, { ...body, client_key: key }, now);
-    recordRefunds(db, cnId, body.refunds, now);
+    recordRefunds(db, cnId, body.refunds, now, actor);
     return getCreditNote(db, cnId);
   });
 }
 
 // Return and new sale in one go. The credit pays for the new items; the customer pays any difference, or gets the leftover back.
-export function createExchange(db, body, now = new Date()) {
+export function createExchange(db, body, now = new Date(), actor) {
   const key = String(body.client_key ?? '').trim();
   if (!key) throw new Bad('Missing client_key (stops a double tap saving twice)');
   const again = db.prepare('select id from credit_notes where client_key = ?').get(key);
@@ -130,8 +132,8 @@ export function createExchange(db, body, now = new Date()) {
     const bill = createBill(db, {
       ...sale, client_key: `${key}:sale`, credit_note_id: cnId,
       customer: original?.mobile ? { mobile: original.mobile, name: original.name } : sale.customer,
-    }, now);
-    recordRefunds(db, cnId, body.refunds, now);
+    }, now, actor);
+    recordRefunds(db, cnId, body.refunds, now, actor);
     return { credit_note: getCreditNote(db, cnId), bill };
   });
 }
