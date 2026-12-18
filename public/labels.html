@@ -17,7 +17,7 @@
   .label .shop { font-size: 8px; text-transform: uppercase; letter-spacing: .5px; }
   .label .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .label .price { font-size: 14px; font-weight: 700; }
-  .label svg { width: 100%; height: 11mm; }
+  .label svg { width: 100%; height: auto; } /* sized by width, so the bars use the whole label: wide bars are what a phone camera reads */
   @media print {
     .bar { display: none; }
     .sheet { padding: 0; gap: 0; }
@@ -48,7 +48,7 @@ function draw() {
   sheet.innerHTML = rows.map((r, n) => `<div class="label"><div class="shop">${esc(shop.value)}</div>
     <div class="name">${esc(r.name)}</div><div>${esc([r.size, r.colour].filter(Boolean).join(' · '))}</div>
     <svg id="b${n}"></svg><div class="price">₹${Number(r.price).toLocaleString('en-IN')}</div></div>`).join('');
-  rows.forEach((r, n) => JsBarcode('#b' + n, r.barcode, { format: 'CODE128', displayValue: true, fontSize: 12, margin: 0, height: 40, width: 2 }));
+  rows.forEach((r, n) => { JsBarcode('#b' + n, r.barcode, { format: 'CODE128', displayValue: true, fontSize: 12, marginTop: 0, marginBottom: 0, marginLeft: 10, marginRight: 10, height: 34, width: 2 }); });
 }
 for (const id of ['w', 'h']) document.getElementById(id).oninput = draw;
 shop.oninput = () => { localStorage.shopName = shop.value; draw(); };

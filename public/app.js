@@ -109,13 +109,35 @@ $('code').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && $('code').value.trim()) { addByCode($('code').value.trim()); $('code').value = ''; }
 });
 function stopCamera() { controls?.stop(); controls = null; $('video').hidden = true; $('camBtn').textContent = 'Open camera to scan'; }
+// Fallback that works on any phone: take a photo with the phone's own camera (sharp, properly focused) and read the barcode from it.
+$('photoIn').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  try {
+    const Z = window.ZXing || ZXingBrowser, hints = new Map();
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    const r = new ZXingBrowser.BrowserMultiFormatReader(hints);
+    const result = await r.decodeFromImageUrl(url);
+    addByCode(result.getText());
+  } catch (err) { msg($('scanMsg'), 'No barcode found in that photo. Get closer so the bars fill most of the picture, hold steady, and try again.'); }
+  finally { URL.revokeObjectURL(url); }
+};
 $('camBtn').onclick = async () => {
   if (controls) return stopCamera();
   try {
-    reader ??= new ZXingBrowser.BrowserMultiFormatReader();
+    if (!reader) {
+      // Our labels are Code 128. Looking only for the formats a shop really uses, and trying harder, finds them far more often than the default "look for everything".
+      const Z = window.ZXing || ZXingBrowser, hints = new Map();
+      hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.ITF]);
+      hints.set(Z.DecodeHintType.TRY_HARDER, true);
+      reader = new ZXingBrowser.BrowserMultiFormatReader(hints, 120);
+    }
     $('video').hidden = false;
     $('camBtn').textContent = 'Close camera';
-    controls = await reader.decodeFromVideoDevice(undefined, $('video'), (result) => {
+    // Ask for a sharp picture: the default is often 640x480, too coarse for a small label.
+    const video = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] };
+    controls = await reader.decodeFromConstraints({ video }, $('video'), (result) => {
       if (!result) return;
       const code = result.getText();
       // The camera sees one label many times a second; act once.

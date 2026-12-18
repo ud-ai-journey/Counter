@@ -171,6 +171,7 @@
     <video id="video" playsinline muted hidden></video>
     <button class="primary" id="camBtn" style="margin-top:12px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg>Open camera to scan</button>
     <label for="code">Or type / scan with a scanner, then Enter</label>
+    <label class="ghost" style="display:block;text-align:center;margin-top:10px;padding:12px;border-radius:14px;cursor:pointer">Or take a photo of the barcode<input id="photoIn" type="file" accept="image/*" capture="environment" hidden></label>
     <input id="code" inputmode="numeric" autocomplete="off" placeholder="Barcode number">
     <div id="scanMsg"></div>
     <div id="cart"></div>
