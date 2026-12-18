@@ -66,6 +66,8 @@ Public pages, no sign-in needed (also linked under the sign-in form): `/guide` a
 
 - The words live in one file, `tools/guide-content.mjs`, with English and Telugu side by side. **Edit that file, never the HTML.** Then run `node tools/build-guides.mjs` (rebuilds the four pages and the QR) and `sh tools/make-pdfs.sh` (reprints the PDFs with Chrome; needs Google Chrome on the Mac).
 - Screenshots are in `public/guide-img/` (taken from a demo shop on a phone-size screen). If a screen changes, retake its picture.
+- **The QR code** (`public/guide-qr.svg`, made by `tools/qr.mjs`) carries the Tillo mark in the middle. It uses the highest error-correction level, and the logo covers about 6% of the code (a code can lose 30% and still scan). A test decodes it with the logo area blanked out.
+- **Link previews:** every public page has Open Graph tags so a pasted link shows a picture, title and text in WhatsApp and similar apps. The pictures (1200 x 630, English and Telugu) are in `public/og/`; remake them with `sh tools/make-og.sh` (Chrome and macOS needed). Tags use full `https://fawlabs.in/tillo/...` addresses, as WhatsApp requires. A shop's own invoice links do not yet show a shop-specific preview.
 - Tests (`test/guide.test.mjs`) fail if: English and Telugu drift apart, a button name in bold is not in the app, a page is out of date with the content file, a page loads anything from outside, a picture is missing or unused, the QR is not the sign-in address, or a PDF is missing. The app's screens stay in English; the Telugu guide keeps the button names in English and translates the explanation.
 - The Telugu was written carefully but should be read once by a native Telugu speaker before wide use.
 

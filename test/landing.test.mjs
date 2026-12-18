@@ -8,7 +8,7 @@ const html = fs.readFileSync(new URL('welcome.html', pub), 'utf8');
 test('the landing page has what a shared link and a search result need', () => {
   assert.match(html, /<title>Tillo[^<]{10,}<\/title>/);
   assert.match(html, /<meta name="description" content="[^"]{60,200}">/);
-  assert.match(html, /<meta property="og:image" content="https:\/\/fawlabs\.in\/tillo\/brand\/tillo-logo\.png">/);
+  assert.match(html, /<meta property="og:image" content="https:\/\/fawlabs\.in\/tillo\/og\/tillo\.jpg">/);
   assert.equal((html.match(/<h1[ >]/g) ?? []).length, 1, 'exactly one main heading');
   assert.match(html, /<html lang="en">/);
   assert.match(html, /name="viewport"/);

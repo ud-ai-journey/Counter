@@ -126,7 +126,7 @@ test('on Cloudflare under /tillo, behind a front site at fawlabs.in: pages, API,
   }
   assert.equal((await raw('/tillo/icon-192.png')).status, 200);
   // the guides, a picture and a PDF come through Cloudflare's own file serving, with the right types
-  for (const [path, type] of [['/tillo/guide', /text\/html/], ['/tillo/guide-te', /text\/html/], ['/tillo/features', /text\/html/], ['/tillo/guide-img/10-invoice.jpg', /image\/jpeg/], ['/tillo/guide-qr.svg', /image\/svg/], ['/tillo/download/tillo-guide-telugu.pdf', /application\/pdf/]]) {
+  for (const [path, type] of [['/tillo/guide', /text\/html/], ['/tillo/guide-te', /text\/html/], ['/tillo/features', /text\/html/], ['/tillo/guide-img/10-invoice.jpg', /image\/jpeg/], ['/tillo/og/tillo.jpg', /image\/jpeg/], ['/tillo/og/tillo-te.jpg', /image\/jpeg/], ['/tillo/guide-qr.svg', /image\/svg/], ['/tillo/download/tillo-guide-telugu.pdf', /application\/pdf/]]) {
     const g = await raw(path); assert.equal(g.status, 200, path); assert.match(g.headers.get('content-type'), type, path);
   }
   assert.ok((await (await raw('/tillo/guide-te')).text()).includes('<html lang="te">'));

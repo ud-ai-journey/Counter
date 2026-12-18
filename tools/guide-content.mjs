@@ -9,11 +9,13 @@ export const UI = {
   en: { lang: 'en', name: 'english', title: 'Tillo: Shop Guide', cover: 'Billing, stock and tailoring orders on your phone', forWho: 'A guide for shop owners and staff. No computer knowledge needed.',
     openApp: 'Open the app', scan: 'Scan with your phone camera to open', contents: 'Contents', tip: 'Tip', warn: 'Important', part: 'Part', other: 'తెలుగులో చదవండి', otherHref: 'guide-te', otherName: 'Telugu',
     print: 'Print or save as PDF', download: 'Download the PDF', featuresLink: 'One-page feature sheet', featuresHref: 'features', note: 'The screens of the app are in English. Names of buttons are shown in <b>bold</b> exactly as they appear on your phone.',
-    guideLink: 'Full guide', backToTop: 'Back to top', fontNote: '' },
+    guideLink: 'Full guide', backToTop: 'Back to top', fontNote: '',
+    guideDesc: 'How to bill, manage stock, take stitching orders and read reports with Tillo. Step by step, with pictures.', ogAlt: 'Tillo on a phone: the home screen and the bill screen' },
   te: { lang: 'te', name: 'telugu', title: 'Tillo (టిల్లో): షాప్ గైడ్', cover: 'మీ ఫోన్‌లోనే బిల్లింగ్, స్టాక్, టైలరింగ్ ఆర్డర్లు', forWho: 'షాప్ యజమానులకు, సిబ్బందికి గైడ్. కంప్యూటర్ తెలియకపోయినా పర్వాలేదు.',
     openApp: 'యాప్ తెరవండి', scan: 'తెరవడానికి మీ ఫోన్ కెమెరాతో స్కాన్ చేయండి', contents: 'విషయ సూచిక', tip: 'చిట్కా', warn: 'ముఖ్యం', part: 'భాగం', other: 'Read in English', otherHref: 'guide', otherName: 'English',
     print: 'ప్రింట్ చేయండి లేదా PDF గా సేవ్ చేయండి', download: 'PDF డౌన్‌లోడ్ చేయండి', featuresLink: 'ఒక పేజీ ఫీచర్ల షీట్', featuresHref: 'features-te', note: 'యాప్ స్క్రీన్లు ఇంగ్లీషులో ఉంటాయి. బటన్ల పేర్లను మీ ఫోన్‌లో కనిపించినట్లే <b>బోల్డ్</b>లో ఇచ్చాం.',
-    guideLink: 'పూర్తి గైడ్', backToTop: 'పైకి వెళ్ళండి', fontNote: '' },
+    guideLink: 'పూర్తి గైడ్', backToTop: 'పైకి వెళ్ళండి', fontNote: '',
+    guideDesc: 'Tillo తో బిల్లు చేయడం, స్టాక్, కుట్టు ఆర్డర్లు, రిపోర్ట్స్ ఎలా వాడాలో చిత్రాలతో స్టెప్ బై స్టెప్ గా తెలుసుకోండి.', ogAlt: 'ఫోన్‌లో Tillo: హోమ్ స్క్రీన్, బిల్ స్క్రీన్' },
 };
 
 // block kinds: p, steps (numbered, optional screenshot), list (bullets), tip, warn, table, h (small heading), shots (pictures in a row)

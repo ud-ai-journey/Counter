@@ -3,34 +3,52 @@
 // Writes public/guide.html, guide-te.html, features.html, features-te.html and guide-qr.svg. The generated files are committed;
 // edit the content file, not the HTML.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { SECTIONS, FEATURES, UI, LINK, URL } from './guide-content.mjs';
+import { qrWithLogo } from './qr.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = join(root, 'public');
 // A fingerprint of the content and this script, written into every page, so a test can tell when the pages are out of date.
-export const sourceStamp = () => createHash('sha256').update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'guide-content.mjs'))).update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 16);
+export const sourceStamp = () => createHash('sha256').update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'guide-content.mjs'))).update(readFileSync(fileURLToPath(import.meta.url))).update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'qr.mjs'))).digest('hex').slice(0, 16);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-// The QR code for the sign-in address, drawn once here so the pages need no script.
-function qrSvg(text) {
-  const ctx = {}; runInNewContext(readFileSync(join(pub, 'vendor/qrcode.js'), 'utf8'), ctx);
-  const q = ctx.qrcode(0, 'M'); q.addData(text); q.make();
-  return q.createSvgTag({ cellSize: 8, margin: 0, scalable: true });
-}
-writeFileSync(join(pub, 'guide-qr.svg'), qrSvg(URL));
+// The QR code for the sign-in address, with the Tillo mark in the middle (see tools/qr.mjs).
+writeFileSync(join(pub, 'guide-qr.svg'), qrWithLogo(URL));
 
-const head = (L, title, bodyClass) => `<!DOCTYPE html>
+// The tags that make a pasted link show a picture, a title and a line of text (WhatsApp, Telegram and others read them).
+const social = (L, { page, title, desc }) => {
+  const url = `${URL}/${page}`, img = `${URL}/og/${L.lang === 'te' ? 'tillo-te' : 'tillo'}.jpg`;
+  return `<link rel="canonical" href="${url}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tillo">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(desc)}">
+<meta property="og:url" content="${url}">
+<meta property="og:image" content="${img}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${esc(L.ogAlt)}">
+<meta property="og:locale" content="${L.lang === 'te' ? 'te_IN' : 'en_IN'}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}">
+<meta name="twitter:image" content="${img}">`;
+};
+
+const head = (L, title, bodyClass, og) => `<!DOCTYPE html>
 <html lang="${L.lang}">
 <head>
 <meta charset="utf-8">
 <!-- built by tools/build-guides.mjs from tools/guide-content.mjs; source ${sourceStamp()}. Edit the content file, not this page. -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<meta name="description" content="${esc(L.cover)}">
+<meta name="description" content="${esc(og.desc)}">
+<meta name="theme-color" content="#004441">
+${social(L, og)}
 <link rel="stylesheet" href="guide.css">
 </head>
 <body class="${bodyClass} lang-${L.lang}">`;
@@ -58,7 +76,7 @@ function guide(code) {
   const L = UI[code];
   const toc = SECTIONS.map((s) => `<li><a href="#${s.id}">${s.title[code]}</a></li>`).join('');
   const parts = SECTIONS.map((s, i) => `<section class="part" id="${s.id}"><h2><span class="num">${i + 1}</span><span>${s.title[code]}</span></h2>\n${s.blocks.map((b) => block(b, L, code)).join('\n')}\n</section>`).join('\n');
-  return `${head(L, L.title, 'guide')}
+  return `${head(L, L.title, 'guide', { page: code === 'en' ? 'guide' : 'guide-te', title: L.title, desc: L.guideDesc })}
 <header class="cover"><div class="wrap">
   <div>
     <img class="brandlogo" src="brand/tillo-logo.png" alt="Tillo">
@@ -85,8 +103,8 @@ function sheet(code) {
   const L = UI[code], F = FEATURES;
   const title = code === 'en' ? 'Tillo: what you get' : 'Tillo: మీకు ఏమి లభిస్తుంది';
   const cards = F.groups.map((g) => `<div class="card"><h2>${esc(g.title[code])}</h2><ul>${g.items[code].map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('\n');
-  return `${head(L, title, 'sheet')}
-<div class="tools noprint"><a href="download/tillo-features-${L.name}.pdf" download>${esc(L.download)}</a><button type="button" onclick="window.print()">${esc(L.print)}</button><a href="${code === 'en' ? 'features-te' : 'features'}">${esc(L.other)}</a><a href="${L.otherHref}">${esc(L.guideLink)}</a></div>
+  return `${head(L, title, 'sheet', { page: code === 'en' ? 'features' : 'features-te', title: F.headline[code] + ' | Tillo', desc: F.sub[code] })}
+<div class="tools noprint"><a href="download/tillo-features-${L.name}.pdf" download>${esc(L.download)}</a><button type="button" onclick="window.print()">${esc(L.print)}</button><a href="${code === 'en' ? 'features-te' : 'features'}">${esc(L.other)}</a><a href="${code === 'en' ? 'guide' : 'guide-te'}">${esc(L.guideLink)}</a></div>
 <div class="sheetpage">
 <div class="band"><div>
   <img class="brandlogo" src="brand/tillo-logo.png" alt="Tillo">

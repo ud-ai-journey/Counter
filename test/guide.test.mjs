@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
+import { qrWithLogo, qrMatrix, logoModules } from '../tools/qr.mjs';
 import { openDb } from '../db.mjs';
 import { createServer } from '../server.mjs';
 import { SECTIONS, FEATURES, URL as APP_URL } from '../tools/guide-content.mjs';
@@ -57,7 +58,7 @@ test('every button and screen name the guide shows in bold really exists in the 
 });
 
 test('the four pages are up to date with the content file, and each declares its language', () => {
-  const stamp = createHash('sha256').update(readFileSync(new URL('../tools/guide-content.mjs', import.meta.url))).update(readFileSync(new URL('../tools/build-guides.mjs', import.meta.url))).digest('hex').slice(0, 16);
+  const stamp = createHash('sha256').update(readFileSync(new URL('../tools/guide-content.mjs', import.meta.url))).update(readFileSync(new URL('../tools/build-guides.mjs', import.meta.url))).update(readFileSync(new URL('../tools/qr.mjs', import.meta.url))).digest('hex').slice(0, 16);
   for (const [file, lang] of [['guide.html', 'en'], ['guide-te.html', 'te'], ['features.html', 'en'], ['features-te.html', 'te']]) {
     const html = read(`public/${file}`);
     assert.ok(html.includes(`source ${stamp}`), `${file} is out of date: run  node tools/build-guides.mjs  and  sh tools/make-pdfs.sh`);
@@ -70,7 +71,7 @@ test('the pages load nothing from outside, use only addresses that work under /t
   for (const file of ['guide.html', 'guide-te.html', 'features.html', 'features-te.html']) {
     const html = read(`public/${file}`);
     assert.doesNotMatch(html, /<script[^>]+src=/i, `${file} loads a script`);
-    assert.doesNotMatch(html, /(src|href)="https?:\/\/(?!fawlabs\.in\/tillo")/i, `${file} points at another site`);
+    assert.doesNotMatch(html, /(src|href)="https?:\/\/(?!fawlabs\.in\/tillo(?:"|\/))/i, `${file} points at another site`);
     assert.doesNotMatch(html, /(src|href)="\//, `${file} has an address starting with / which breaks under /tillo`);
     for (const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)) {
       const u = m[1];
@@ -86,9 +87,7 @@ test('the pages load nothing from outside, use only addresses that work under /t
 });
 
 test('the QR code is the sign-in address, the four PDFs exist and are real PDFs, and nothing is huge', () => {
-  const ctx = {}; runInNewContext(read('public/vendor/qrcode.js'), ctx);
-  const q = ctx.qrcode(0, 'M'); q.addData(APP_URL); q.make();
-  assert.equal(read('public/guide-qr.svg'), q.createSvgTag({ cellSize: 8, margin: 0, scalable: true }), 'the QR file is not the code for ' + APP_URL);
+  assert.equal(read('public/guide-qr.svg'), qrWithLogo(APP_URL), 'the QR file is not the code for ' + APP_URL + ' with the logo: run  node tools/build-guides.mjs');
   for (const f of ['tillo-guide-english', 'tillo-guide-telugu', 'tillo-features-english', 'tillo-features-telugu']) {
     const path = new URL(`../public/download/${f}.pdf`, import.meta.url);
     assert.ok(existsSync(path), `${f}.pdf is missing: run  sh tools/make-pdfs.sh`);
@@ -141,4 +140,70 @@ test('the sign-in screen points to the guide in both languages', () => {
   const html = read('public/index.html');
   assert.match(html, /href="guide"[^>]*>English guide</);
   assert.match(html, /href="guide-te"[^>]*>తెలుగు గైడ్</);
+});
+
+test('the QR code has the logo in the middle and still scans: it decodes with the whole logo area blanked out, and the logo is a small part of the code', () => {
+  const svg = read('public/guide-qr.svg');
+  assert.match(svg, /<image [^>]*href="data:image\/png;base64,/, 'the logo is missing from the QR code');
+  const { n, dark } = qrMatrix(APP_URL), k = logoModules(n), from = (n - k) / 2;
+  assert.ok((k * k) / (n * n) < 0.08, 'the logo must cover well under 8% of the code (error correction can repair up to 30%)');
+  assert.equal(k % 2, n % 2, 'the logo must sit exactly in the middle');
+  // a real QR reader (the same library the app uses for the camera), reading the code with the logo area treated as blank
+  const ctx = {}; ctx.self = ctx.window = ctx.globalThis = ctx;
+  runInNewContext(read('public/vendor/zxing-library.min.js'), ctx);
+  const Z = ctx.ZXing, scale = 6, quiet = 4, side = (n + 2 * quiet) * scale, px = new Int32Array(side * side).fill(0xffffffff);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (!dark(r, c) || (r >= from && r < from + k && c >= from && c < from + k)) continue;
+    for (let y = 0; y < scale; y++) for (let x = 0; x < scale; x++) px[((r + quiet) * scale + y) * side + (c + quiet) * scale + x] = 0xff000000;
+  }
+  const reader = new Z.MultiFormatReader(); reader.setHints(new Map([[Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.QR_CODE]]]));
+  assert.equal(reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.RGBLuminanceSource(px, side, side)))).getText(), APP_URL);
+});
+
+// ---- link previews (Open Graph): what WhatsApp and others show when a link is pasted
+const jpegSize = (b) => { let i = 2; while (i < b.length) { if (b[i] !== 0xff) { i++; continue; } const m = b[i + 1]; if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] }; i += 2 + ((b[i + 2] << 8) | b[i + 3]); } return null; };
+const meta = (html, prop) => (html.match(new RegExp(`<meta (?:property|name)="${prop}" content="([^"]*)"`)) ?? [])[1];
+const PAGES = { 'index.html': ['', 'en'], 'welcome.html': ['welcome', 'en'], 'guide.html': ['guide', 'en'], 'guide-te.html': ['guide-te', 'te'], 'features.html': ['features', 'en'], 'features-te.html': ['features-te', 'te'] };
+
+test('every public page has link-preview tags: title, text, an absolute https address, a real 1200 x 630 picture, and the right language', () => {
+  for (const [file, [slug, lang]] of Object.entries(PAGES)) {
+    const html = read(`public/${file}`), where = file;
+    const url = `https://fawlabs.in/tillo${slug ? '/' + slug : ''}`;
+    assert.equal(meta(html, 'og:url'), url, where);
+    assert.ok(html.includes(`<link rel="canonical" href="${url}">`), `${where}: canonical`);
+    assert.equal(meta(html, 'og:type'), 'website'); assert.equal(meta(html, 'og:site_name'), 'Tillo');
+    const title = meta(html, 'og:title'), desc = meta(html, 'og:description');
+    assert.ok(title && title.length >= 8 && title.length <= 90, `${where}: title length`);
+    assert.ok(desc && desc.length >= 40 && desc.length <= 200, `${where}: description length ${desc?.length}`);
+    assert.equal(meta(html, 'twitter:card'), 'summary_large_image'); assert.equal(meta(html, 'twitter:title'), title); assert.equal(meta(html, 'twitter:description'), desc);
+    const img = meta(html, 'og:image');
+    assert.match(img, /^https:\/\/fawlabs\.in\/tillo\/og\/[\w-]+\.jpg$/, `${where}: the picture must be an absolute https address`);
+    assert.equal(meta(html, 'twitter:image'), img);
+    assert.equal(meta(html, 'og:image:width'), '1200'); assert.equal(meta(html, 'og:image:height'), '630');
+    assert.ok(meta(html, 'og:image:alt'), `${where}: picture description`);
+    // the picture exists, is what the tags say, and is light enough for WhatsApp to show
+    const file2 = new URL(`../public/og/${img.split('/').pop()}`, import.meta.url);
+    assert.ok(existsSync(file2), `${where}: ${img} is missing`);
+    const bytes = readFileSync(file2), size = jpegSize(bytes);
+    assert.deepEqual(size, { w: 1200, h: 630 }, `${where}: the picture is not 1200 x 630`);
+    assert.ok(bytes.length < 300_000, `${where}: the picture is ${bytes.length} bytes; WhatsApp may not show pictures over about 300 KB`);
+    // Telugu pages announce Telugu, in Telugu
+    if (lang === 'te') { assert.equal(meta(html, 'og:locale'), 'te_IN'); assert.match(title + desc, TELUGU, `${where}: Telugu page, English preview`); assert.match(img, /tillo-te\.jpg$/); }
+    else assert.equal(meta(html, 'og:locale'), 'en_IN');
+  }
+});
+
+test('the English feature sheet links to the English guide and the Telugu one to the Telugu guide, and each sheet links to the other language', () => {
+  const en = read('public/features.html'), te = read('public/features-te.html');
+  assert.match(en, /<a href="guide">Full guide<\/a>/); assert.match(en, /<a href="features-te">/);
+  assert.match(te, /<a href="guide-te">/); assert.match(te, /<a href="features">/);
+  assert.doesNotMatch(en, /<a href="guide-te">Full guide/);
+});
+
+test('the preview pictures are served to anyone, as pictures, and the preview tags survive the sub-path', async () => {
+  const s = await boot();
+  for (const f of ['tillo.jpg', 'tillo-te.jpg']) { const r = await fetch(`${s.base}/og/${f}`); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg'); }
+  const home = await (await fetch(s.base + '/')).text();
+  assert.match(home, /property="og:image" content="https:\/\/fawlabs\.in\/tillo\/og\/tillo\.jpg"/, 'the sign-in page carries the preview tags');
+  await s.close();
 });
