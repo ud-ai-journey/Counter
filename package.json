@@ -1,11 +1,12 @@
 {
-  "name": "boutique-billing",
+  "name": "tillo",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "test": "node --test",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "backup": "node backup.mjs"
   },
   "keywords": [],
   "author": "",

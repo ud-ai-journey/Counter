@@ -4,11 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#7a1f4d">
-<title>Boutique Billing</title>
+<meta name="theme-color" content="#004441">
+<title>Tillo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Tillo">
 <script src="theme.js"></script>
 <style>
-  :root { --ink:#241a20; --muted:#6f6169; --brand:#7a1f4d; --line:#e6dde2; --bg:#fbf8f9; --card:#fff; --soft:#f3e8ee; --on-brand:#fff; --ok:#17794a; --ok-soft:#e7f5ee; --bad:#b3261e; --bad-soft:#fdecea; --display:-apple-system, system-ui, sans-serif; }
+  :root { --ink:#0e1f1d; --muted:#536966; --brand:#004441; --accent:#a0cd0f; --line:#d8e3e1; --bg:#f5f9f8; --card:#fff; --soft:#e3efed; --on-brand:#fff; --ok:#17794a; --ok-soft:#e7f5ee; --bad:#b3261e; --bad-soft:#fdecea; --display:-apple-system, system-ui, sans-serif; }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.4 -apple-system, system-ui, sans-serif; color:var(--ink); background:var(--bg); padding-bottom:84px; }
   header { background:var(--brand); color:var(--on-brand); padding:calc(12px + env(safe-area-inset-top)) 16px 12px; }
@@ -17,7 +21,7 @@
   main { padding:16px; max-width:640px; margin:0 auto; }
   nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
   nav button { flex:1; border:0; background:none; padding:14px 2px; font:inherit; font-size:13px; color:var(--muted); }
-  nav button.on { color:var(--brand); font-weight:600; }
+  nav button.on { color:var(--brand); font-weight:600; box-shadow:inset 0 3px 0 var(--accent); }
   h2 { margin:0 0 12px; font-size:20px; }
   label { display:block; font-size:14px; color:var(--muted); margin:12px 0 4px; }
   input, select { width:100%; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
@@ -49,11 +53,48 @@
   .themes button.on { border-color:var(--brand); }
   .themes .sw { display:flex; height:26px; border-radius:6px; overflow:hidden; border:1px solid var(--line); margin-bottom:6px; }
   .themes .sw i { flex:1; } .themes b { display:block; font-size:14px; } .themes small { color:var(--muted); font-size:12px; }
+  body.locked > header, body.locked > main, body.locked > nav { display:none; }
+  body.locked { padding-bottom:0; }
+  body:not(.locked) > #auth { display:none; }
+  body:not(.admin) [data-admin] { display:none !important; }
+  #auth { min-height:100vh; display:flex; flex-direction:column; }
+  #auth.setup { background:#fff; }
+  #auth .hero { padding:calc(36px + env(safe-area-inset-top)) 24px 8px; text-align:center; }
+  #auth .hero img { width:100%; max-width:340px; height:auto; }
+  #auth .powered { margin-top:auto; padding:16px 24px calc(24px + env(safe-area-inset-bottom)); display:flex; align-items:center; justify-content:center; gap:10px; color:var(--muted); font-size:13px; }
+  #auth .powered a { color:var(--brand); font-weight:600; text-decoration:none; }
+  #auth .top { background:var(--brand); color:var(--on-brand); padding:calc(40px + env(safe-area-inset-top)) 24px 28px; }
+  #auth .top .name { font-family:var(--display); font-size:30px; font-weight:600; }
+  #auth .top .tagline { opacity:.85; margin-top:4px; }
+  #auth form { padding:8px 24px 40px; max-width:420px; width:100%; margin:0 auto; }
   [hidden] { display:none !important; }
 </style>
 </head>
-<body>
-<header><div class="name" data-brand-name="Boutique Billing">Boutique Billing</div><div class="tagline" data-brand-tagline hidden></div></header>
+<body class="locked">
+<div id="auth">
+  <div class="hero" id="authHero" hidden><img src="brand/tillo-logo.png" alt="Tillo: billing, inventory, GST"></div>
+  <div class="top" id="authTop"><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></div>
+  <form id="loginForm" autocomplete="on">
+    <h2 style="margin-top:24px">Sign in</h2>
+    <div id="loginMsg"></div>
+    <label for="liUser">Username</label><input id="liUser" name="username" autocapitalize="none" autocorrect="off" autocomplete="username">
+    <label for="liPass">Password</label><input id="liPass" name="password" type="password" autocomplete="current-password">
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+  <form id="setupForm" autocomplete="off" hidden>
+    <h2 style="margin-top:24px">Set up your shop</h2>
+    <p class="muted">You are the first person here, so this account will be the admin. You can add billers afterwards.</p>
+    <div id="setupMsg"></div>
+    <label for="suShop">Shop name</label><input id="suShop" placeholder="e.g. Sri Lakshmi Boutique">
+    <label for="suName">Your name</label><input id="suName">
+    <label for="suUser">Username (for signing in)</label><input id="suUser" autocapitalize="none" autocorrect="off" autocomplete="username">
+    <label for="suPass">Password (at least 8 characters)</label><input id="suPass" type="password" autocomplete="new-password">
+    <label for="suCode">Setup code (only if you were given one)</label><input id="suCode" autocomplete="off">
+    <button class="primary" type="submit">Create the shop</button>
+  </form>
+  <div class="powered">Powered by <a href="https://fawlabs.in" target="_blank" rel="noopener">fawlabs.in</a></div>
+</div>
+<header><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></header>
 <main>
   <section id="bill">
     <div class="row"><h2 style="margin:0">Bill</h2><button class="ghost" id="goReturns">Return / exchange</button></div>
@@ -86,10 +127,10 @@
   </section>
 
   <section id="stock" hidden>
-    <div class="row"><h2 style="margin:0">Stock</h2><button class="ghost" id="newProduct">+ New product</button></div>
+    <div class="row"><h2 style="margin:0">Stock</h2><button class="ghost" id="newProduct" data-admin>+ New product</button></div>
     <input id="q" style="margin-top:12px" type="search" placeholder="Search name, colour, size, barcode">
     <div id="list"></div>
-    <button class="primary" id="printSel">Print labels for selected</button>
+    <button class="primary" id="printSel" data-admin>Print labels for selected</button>
   </section>
 
   <section id="add" hidden>
@@ -231,7 +272,7 @@
   </section>
 
   <section id="dues" hidden>
-    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="segCust">Customers owe me</button><button class="ghost" id="segSup">I owe suppliers</button></div>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="segCust">Customers owe me</button><button class="ghost" id="segSup" data-admin>I owe suppliers</button></div>
     <div id="custPane">
       <input id="cq" type="search" placeholder="Search name or mobile">
       <div id="custList"></div>
@@ -246,6 +287,17 @@
   </section>
 
   <section id="shop" hidden>
+    <div class="card" style="margin-top:0">
+      <div class="row"><div><strong id="meName"></strong><div class="muted" id="meRole"></div></div><button class="ghost" id="logout">Sign out</button></div>
+      <details><summary>Change my password</summary>
+        <div id="pwMsg"></div>
+        <label>Current password</label><input type="password" id="pwCur" autocomplete="current-password">
+        <label>New password (at least 8 characters)</label><input type="password" id="pwNew" autocomplete="new-password">
+        <button class="ghost" id="savePw" style="margin-top:10px">Change password</button>
+      </details>
+    </div>
+    <div data-admin>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button></div>
     <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
     <h2 style="margin-top:24px">Shop details</h2>
     <p class="muted">These appear on every invoice.</p>
@@ -271,18 +323,39 @@
       <div><label>SAC code</label><input id="sSvcHsn" inputmode="numeric"></div>
     </div>
     <button class="primary" id="saveShop">Save</button>
+    </div>
+    <p class="muted" style="text-align:center;margin-top:28px">Powered by <a href="https://fawlabs.in" target="_blank" rel="noopener">fawlabs.in</a></p>
+  </section>
+
+  <section id="users" hidden>
+    <div class="row"><h2 style="margin:0">People</h2><button class="ghost" data-back>Back</button></div>
+    <p class="muted">An <strong>admin</strong> can do everything. A <strong>biller</strong> can bill, look up stock, take payments, handle orders and do returns inside the return period. Billers never see what you paid for goods, or reports.</p>
+    <div id="userMsg"></div>
+    <div id="userList"></div>
+    <h2 style="margin-top:24px">Add a person</h2>
+    <label>Name</label><input id="uName" autocomplete="off">
+    <label>Username (for signing in)</label><input id="uUser" autocapitalize="none" autocorrect="off" autocomplete="off">
+    <label>Password (at least 8 characters)</label><input id="uPass" type="password" autocomplete="new-password">
+    <label>Role</label><select id="uRole"><option value="biller">Biller</option><option value="admin">Admin</option></select>
+    <button class="primary" id="addUser">Add person</button>
+  </section>
+
+  <section id="activity" hidden>
+    <div class="row"><h2 style="margin:0">Activity</h2><button class="ghost" data-back>Back</button></div>
+    <p class="muted">Who did what, newest first. Failed sign-ins are shown in red.</p>
+    <div id="activityList"></div>
   </section>
 </main>
 <nav>
   <button data-tab="bill" class="on">Bill</button>
   <button data-tab="stock">Stock</button>
-  <button data-tab="buy">Buy</button>
+  <button data-tab="buy" data-admin>Buy</button>
   <button data-tab="orders">Orders</button>
   <button data-tab="dues">Dues</button>
   <button data-tab="shop">More</button>
 </nav>
 <script src="vendor/zxing-library.min.js"></script>
 <script src="vendor/zxing-browser.min.js"></script>
-<script src="app.js"></script>
+<script src="auth.js"></script>
 </body>
 </html>

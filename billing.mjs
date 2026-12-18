@@ -7,7 +7,8 @@ export class Bad extends Error {}
 const METHODS = ['cash', 'upi', 'card'];
 
 // Must match the keys of THEMES in public/theme.js (a test enforces it).
-export const THEME_IDS = ['silk', 'zari', 'jasmine', 'ikat', 'rose', 'mono', 'midnight'];
+export const THEME_COLORS = { tillo: '#004441', silk: '#7a1f4d', zari: '#7a5200', jasmine: '#1d6b57', ikat: '#2d3a8c', rose: '#a02856', mono: '#232323', midnight: '#d9a84e' };
+export const THEME_IDS = Object.keys(THEME_COLORS);
 
 export function getSettings(db) {
   return Object.fromEntries(db.prepare('select key, value from settings').all().map((r) => [r.key, r.value]));

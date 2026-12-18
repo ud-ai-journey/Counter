@@ -25,7 +25,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const d = (x) => (x ? new Date(x + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const id = new URLSearchParams(location.search).get('id');
 // Prices are left off on purpose: this sheet goes to the tailor.
-fetch('/api/orders/' + encodeURIComponent(id)).then(async (r) => {
+fetch('api/orders/' + encodeURIComponent(id)).then(async (r) => {
   const o = await r.json();
   if (!r.ok) throw new Error(o.error);
   const jobs = o.lines.map((l) => {

@@ -30,7 +30,7 @@
 <div class="bar">
   <button onclick="print()">Print</button>
   <span>Label width <input id="w" value="50"> mm &nbsp; height <input id="h" value="30"> mm</span>
-  <span>Shop name on label <input id="shop" style="width:140px" value="My Boutique"></span>
+  <span>Shop name on label <input id="shop" style="width:140px"></span>
 </div>
 <div class="sheet" id="sheet"></div>
 <script src="vendor/JsBarcode.all.min.js"></script>
@@ -38,11 +38,10 @@
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const spec = new URLSearchParams(location.search).get('items') || '';
 const shop = document.getElementById('shop');
-shop.value = localStorage.shopName || shop.value;
+shop.value = localStorage.shopName && localStorage.shopName !== 'My Boutique' ? localStorage.shopName : ''; // only a name typed here is remembered; otherwise the shop's own name is used
 let rows = [];
 
 function draw() {
-  localStorage.shopName = shop.value;
   document.documentElement.style.setProperty('--w', document.getElementById('w').value + 'mm');
   document.documentElement.style.setProperty('--h', document.getElementById('h').value + 'mm');
   const sheet = document.getElementById('sheet');
@@ -51,8 +50,10 @@ function draw() {
     <svg id="b${n}"></svg><div class="price">₹${Number(r.price).toLocaleString('en-IN')}</div></div>`).join('');
   rows.forEach((r, n) => JsBarcode('#b' + n, r.barcode, { format: 'CODE128', displayValue: true, fontSize: 12, margin: 0, height: 40, width: 2 }));
 }
-for (const id of ['w', 'h', 'shop']) document.getElementById(id).oninput = draw;
-fetch('/api/labels?items=' + encodeURIComponent(spec)).then((r) => r.json()).then((d) => { rows = d; draw(); });
+for (const id of ['w', 'h']) document.getElementById(id).oninput = draw;
+shop.oninput = () => { localStorage.shopName = shop.value; draw(); };
+Promise.all([fetch('api/labels?items=' + encodeURIComponent(spec)).then((r) => r.json()), fetch('api/settings').then((r) => r.json()).catch(() => ({}))])
+  .then(([d, s]) => { rows = d; if (!shop.value) shop.value = s.shop_name || ''; draw(); });
 </script>
 </body>
 </html>

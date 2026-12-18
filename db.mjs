@@ -41,7 +41,7 @@ export function openDb(file = 'data/shop.db') {
     insert or ignore into settings values ('shop_name', 'My Boutique'), ('gstin', ''), ('state', ''),
       ('address', ''), ('phone', ''), ('invoice_prefix', 'INV'),
       ('service_hsn', '9988'), ('service_gst_rate', '5'), ('next_order', '1'), ('return_days', '7'),
-      ('theme', 'silk'), ('brand_color', ''), ('tagline', '');
+      ('theme', 'tillo'), ('brand_color', ''), ('tagline', '');
 
     create table if not exists customers (
       id integer primary key,
@@ -226,7 +226,44 @@ export function openDb(file = 'data/shop.db') {
       amount_paise integer not null check (amount_paise > 0),
       at text not null default (datetime('now'))
     );
+
+    -- People who can sign in. Passwords are stored only as salted hashes.
+    create table if not exists users (
+      id integer primary key,
+      username text not null unique collate nocase,
+      name text not null,
+      role text not null check (role in ('admin','biller')),
+      pw_hash text not null,
+      active integer not null default 1,
+      failed integer not null default 0,        -- wrong passwords in a row
+      locked_until integer not null default 0,  -- epoch ms; sign-in refused until then
+      last_login_at integer,
+      created_at integer not null
+    );
+    -- Only a hash of the session token is stored, so a copy of the database cannot be used to sign in.
+    create table if not exists sessions (
+      token_hash text primary key,
+      user_id integer not null references users(id) on delete cascade,
+      created_at integer not null,
+      last_seen integer not null,
+      expires_at integer not null
+    );
+    -- Who did what, newest last. Never edited or deleted by the app.
+    create table if not exists audit_log (
+      id integer primary key,
+      at integer not null,
+      user_id integer,
+      user_name text not null default '',
+      action text not null,
+      detail text not null default ''
+    );
+    create index if not exists audit_at on audit_log (at desc);
   `);
+  // Databases made before a column existed get it added here (create table above never alters an existing table).
+  const addColumn = (table, col, def) => {
+    if (!db.prepare(`pragma table_info(${table})`).all().some((c) => c.name === col)) db.exec(`alter table ${table} add column ${col} ${def}`);
+  };
+  for (const t of ['bills', 'credit_notes', 'orders', 'purchases']) addColumn(t, 'created_by', 'integer references users(id)');
   return db;
 }
 

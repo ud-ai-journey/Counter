@@ -30,7 +30,7 @@
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const r = (p) => '₹' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const token = new URLSearchParams(location.search).get('t') || '';
-fetch('/api/invoice/' + encodeURIComponent(token)).then(async (res) => {
+fetch('api/invoice/' + encodeURIComponent(token)).then(async (res) => {
   const b = await res.json();
   if (!res.ok) throw new Error(b.error);
   const s = b.shop, inter = !!b.interstate;

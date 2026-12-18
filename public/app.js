@@ -2,19 +2,23 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const rupees = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const rp = (paise) => rupees(paise / 100); // paise -> rupees text
+// Pages may live under a sub-path (fawlabs.in/tillo/), so every address is built from where this page is, never from the site root.
+const abs = (p) => new URL(p, document.baseURI).href;
 const toPaise = (v) => Math.round(Number(v || 0) * 100);
 
 async function api(path, opts) {
   const res = await fetch(path, opts && { ...opts, headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts.body) });
   const data = await res.json();
+  if (res.status === 401 && data.code === 'auth') { location.reload(); throw new Error('Please sign in again'); }
   if (!res.ok) throw new Error(data.error || 'Something went wrong');
   return data;
 }
+const isAdmin = () => window.me?.role === 'admin'; // only hides things; the server enforces every rule
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- tabs
-const TABS = ['bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop'];
-const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop' }; // screens reached from another tab keep that tab lit
+const TABS = ['bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity'];
+const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' }; // screens reached from another tab keep that tab lit
 let settings = {};
 function show(tab) {
   for (const s of TABS) $(s).hidden = s !== tab;
@@ -28,9 +32,11 @@ function show(tab) {
   if (tab === 'reports') loadReport();
   if (tab === 'dues') loadDues();
   if (tab === 'shop') loadShop();
+  if (tab === 'users') loadUsers();
+  if (tab === 'activity') loadActivity();
 }
 document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
-api('/api/settings').then((s) => { settings = s; Theme.remember(s); Theme.apply(s); });
+api('api/settings').then((s) => { settings = s; Theme.remember(s); Theme.apply(s); });
 
 // ---- shared item card
 const describe = (i) => [i.size, i.colour].filter(Boolean).join(' · ');
@@ -49,7 +55,7 @@ let lastCode, lastAt = 0, reader, controls;
 
 async function addByCode(code) {
   try {
-    const item = await api('/api/lookup?code=' + encodeURIComponent(code));
+    const item = await api('api/lookup?code=' + encodeURIComponent(code));
     const line = cart.find((l) => l.item.id === item.id);
     if (item.kind === 'piece' && (line || item.qty < 1)) {
       return msg($('scanMsg'), `${esc(item.name)} ${item.qty < 1 ? 'is already sold' : 'is already on this bill'} (single piece).`);
@@ -130,7 +136,7 @@ $('mobile').oninput = () => {
   ctimer = setTimeout(async () => {
     const digits = $('mobile').value.replace(/\D/g, '');
     if (digits.length < 10) { $('cInfo').textContent = ''; return; }
-    const c = await api('/api/customer?mobile=' + digits);
+    const c = await api('api/customer?mobile=' + digits);
     if (!c) { $('cInfo').textContent = 'New customer'; return; }
     if (!$('cname').value) $('cname').value = c.name;
     $('cInfo').innerHTML = c.balance_paise > 0 ? `<span class="low">Already owes ${rp(c.balance_paise)}</span>`
@@ -143,7 +149,7 @@ $('saveBill').onclick = async () => {
     .filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
   $('saveBill').disabled = true;
   try {
-    const bill = await api('/api/bills', { method: 'POST', body: {
+    const bill = await api('api/bills', { method: 'POST', body: {
       client_key: billKey, lines: cart.map((l) => ({ item_id: l.item.id, qty: l.qty })), discount: $('disc').value || 0,
       customer: { mobile: $('mobile').value, name: $('cname').value }, interstate: $('inter').checked, payments } });
     finishBill(bill);
@@ -155,7 +161,7 @@ $('saveBill').onclick = async () => {
 };
 
 function finishBill(bill) {
-  const link = `${location.origin}/invoice.html?t=${bill.share_token}`;
+  const link = `${abs('invoice.html?t=' + bill.share_token)}`;
   const text = `Thank you for shopping at ${settings.shop_name || 'our boutique'}.\nInvoice ${bill.invoice_no}: total ${rp(bill.total_paise)}, paid ${rp(bill.paid_paise)}` +
     (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
   const wa = bill.customer ? `https://wa.me/91${bill.customer.mobile}?text=${encodeURIComponent(text)}` : '';
@@ -178,13 +184,13 @@ const picked = new Map();
 let timer;
 $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(loadStock, 200); };
 async function loadStock() {
-  const items = await api('/api/items?q=' + encodeURIComponent($('q').value));
+  const items = await api('api/items?q=' + encodeURIComponent($('q').value));
   $('list').innerHTML = items.length ? items.map((i) => itemCard(i, `
-    <div class="row" style="margin-top:10px">
+    <div class="row" data-admin style="margin-top:10px">
       <label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-pick="${i.id}" ${picked.has(i.id) ? 'checked' : ''}> Print label</label>
       <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}">
     </div>
-    ${i.kind === 'variant' ? `<div class="row" style="margin-top:8px"><button class="ghost" data-adj="${i.id}">Change stock</button></div>` : ''}`).join(''))
+    ${i.kind === 'variant' ? `<div class="row" data-admin style="margin-top:8px"><button class="ghost" data-adj="${i.id}">Change stock</button></div>` : ''}`)).join('')
     : '<p class="muted">Nothing here yet. Add a product first.</p>';
 }
 $('list').onchange = (e) => {
@@ -200,12 +206,12 @@ $('list').onclick = async (e) => {
   if (!delta) return;
   const reason = prompt('Why? (e.g. New stock from supplier, damaged, counted again)');
   if (!reason) return;
-  try { await api(`/api/items/${id}/stock`, { method: 'POST', body: { delta, reason } }); loadStock(); }
+  try { await api(`api/items/${id}/stock`, { method: 'POST', body: { delta, reason } }); loadStock(); }
   catch (err) { alert(err.message); }
 };
 $('printSel').onclick = () => {
   if (!picked.size) return alert('Tick the items you want labels for.');
-  location.href = '/labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(',');
+  location.href = 'labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(',');
 };
 
 $('newProduct').onclick = () => show('add');
@@ -227,11 +233,11 @@ $('pKind').onchange = () => { vars.innerHTML = ''; addVariantRow(); };
 $('save').onclick = async () => {
   const variants = [...vars.children].map((d) => Object.fromEntries([...d.querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value])));
   try {
-    const made = await api('/api/products', { method: 'POST', body: {
+    const made = await api('api/products', { method: 'POST', body: {
       name: $('pName').value, category: $('pCat').value, hsn: $('pHsn').value, gst_rate: $('pGst').value,
       kind: $('pKind').value, no_stock: $('pNoStock').checked, variants } });
     msg($('addMsg'), `Saved ${made.length} item(s). Barcodes: ${made.map((m) => esc(m.barcode)).join(', ')}.
-      <a href="/labels.html?items=${made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(',')}">Print labels</a>`, true);
+      <a href="labels.html?items=${made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(',')}">Print labels</a>`, true);
     $('pName').value = ''; vars.innerHTML = ''; addVariantRow();
   } catch (e) {
     msg($('addMsg'), esc(e.message));
@@ -243,8 +249,9 @@ addVariantRow();
 let dtimer;
 $('cq').oninput = () => { clearTimeout(dtimer); dtimer = setTimeout(loadDues, 200); };
 async function loadDues() {
-  const [customers, bills, suppliers, purchases] = await Promise.all([api('/api/customers?q=' + encodeURIComponent($('cq').value)), api('/api/bills'), api('/api/suppliers'), api('/api/purchases')]);
-  renderSuppliers(suppliers, purchases);
+  const adm = isAdmin();
+  const [customers, bills, suppliers, purchases] = await Promise.all([api('api/customers?q=' + encodeURIComponent($('cq').value)), api('api/bills'), adm ? api('api/suppliers') : [], adm ? api('api/purchases') : []]);
+  if (adm) renderSuppliers(suppliers, purchases);
   $('custList').innerHTML = customers.length ? customers.map((c) => `<div class="card"><div class="row"><div><strong>${esc(c.name || 'No name')}</strong>
     <div class="muted">${esc(c.mobile)}</div></div>
     <div class="price ${c.balance_paise > 0 ? 'low' : c.balance_paise < 0 ? 'good' : ''}">${c.balance_paise > 0 ? 'Owes ' + rp(c.balance_paise) : c.balance_paise < 0 ? 'Advance ' + rp(-c.balance_paise) : 'Clear'}</div></div>
@@ -254,8 +261,8 @@ async function loadDues() {
     <div class="muted">${esc(b.customer_name || b.mobile || 'Walk-in')} · ${esc(b.created_at.slice(0, 10))}</div></div>
     <div class="price">${rp(b.total_paise)}</div></div>
     <div class="row" style="margin-top:8px"><span class="${b.status === 'cancelled' ? 'low' : 'muted'}">${b.status === 'cancelled' ? 'Cancelled' : b.paid_paise < b.total_paise ? 'Part paid' : 'Paid'}${b.returned_paise ? ` · returned ${rp(b.returned_paise)}` : ''}</span>
-    <span><a href="/invoice.html?t=${b.share_token}" target="_blank"><button class="ghost">Invoice</button></a>
-    ${b.status === 'active' ? `<button class="ghost" data-return="${b.id}">Return</button> <button class="ghost" data-cancel="${b.id}">Cancel</button>` : ''}</span></div></div>`).join('')
+    <span><a href="invoice.html?t=${b.share_token}" target="_blank"><button class="ghost">Invoice</button></a>
+    ${b.status === 'active' ? `<button class="ghost" data-return="${b.id}">Return</button> <button class="ghost" data-admin data-cancel="${b.id}">Cancel</button>` : ''}</span></div></div>`).join('')
     : '<p class="muted">No bills yet.</p>';
 }
 $('dues').onclick = async (e) => {
@@ -264,7 +271,7 @@ $('dues').onclick = async (e) => {
       const amount = prompt('Amount received (₹)?');
       if (!amount) return;
       const method = (prompt('Paid by? cash, upi or card', 'cash') || '').toLowerCase();
-      await api(`/api/customers/${e.target.dataset.recv}/payments`, { method: 'POST', body: { amount, method } });
+      await api(`api/customers/${e.target.dataset.recv}/payments`, { method: 'POST', body: { amount, method } });
       loadDues();
     } else if (e.target.dataset.return) {
       show('returns'); await selectBill(Number(e.target.dataset.return));
@@ -272,17 +279,17 @@ $('dues').onclick = async (e) => {
       const amount = prompt('Amount paid to the supplier (₹)?');
       if (!amount) return;
       const method = (prompt('Paid by? cash, upi, card or bank', 'bank') || '').toLowerCase();
-      await api(`/api/suppliers/${e.target.dataset.pay}/payments`, { method: 'POST', body: { amount, method } });
+      await api(`api/suppliers/${e.target.dataset.pay}/payments`, { method: 'POST', body: { amount, method } });
       loadDues();
     } else if (e.target.dataset.pcancel) {
       const reason = prompt('Why is this supplier bill being cancelled? The stock it added will be removed.');
       if (!reason) return;
-      await api(`/api/purchases/${e.target.dataset.pcancel}/cancel`, { method: 'POST', body: { reason } });
+      await api(`api/purchases/${e.target.dataset.pcancel}/cancel`, { method: 'POST', body: { reason } });
       loadDues();
     } else if (e.target.dataset.cancel) {
       const reason = prompt('Why is this bill being cancelled? Goods go back into stock.');
       if (!reason) return;
-      await api(`/api/bills/${e.target.dataset.cancel}/cancel`, { method: 'POST', body: { reason } });
+      await api(`api/bills/${e.target.dataset.cancel}/cancel`, { method: 'POST', body: { reason } });
       loadDues();
     }
   } catch (err) { alert(err.message); }
@@ -307,7 +314,7 @@ $('sBrandColor').oninput = () => { look.brand_color = $('sBrandColor').value; dr
 $('clearBrand').onclick = () => { look.brand_color = ''; drawLook(); };
 $('sTagline').oninput = () => Theme.apply({ ...settings, ...look, tagline: $('sTagline').value });
 async function loadShop() {
-  settings = await api('/api/settings');
+  settings = await api('api/settings');
   for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
   look = { theme: settings.theme || 'silk', brand_color: settings.brand_color || '' };
   drawLook();
@@ -315,7 +322,7 @@ async function loadShop() {
 $('saveShop').onclick = async () => {
   try {
     const body = Object.fromEntries(Object.entries(shopFields).map(([k, id]) => [k, $(id).value]));
-    settings = await api('/api/settings', { method: 'PUT', body: { ...body, ...look } });
+    settings = await api('api/settings', { method: 'PUT', body: { ...body, ...look } });
     Theme.remember(settings); Theme.apply(settings);
     msg($('shopMsg'), 'Saved.', true);
   } catch (e) { msg($('shopMsg'), esc(e.message)); }
@@ -349,7 +356,7 @@ let buyKey = crypto.randomUUID();
 
 async function loadBuy() {
   const sel = $('bSupplier'), keep = sel.value;
-  const suppliers = await api('/api/suppliers');
+  const suppliers = await api('api/suppliers');
   sel.innerHTML = '<option value="">Choose supplier…</option>' + suppliers.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   sel.value = keep;
   if (!$('bDate').value) $('bDate').value = new Date().toLocaleDateString('en-CA');
@@ -357,7 +364,7 @@ async function loadBuy() {
 $('newSupBtn').onclick = () => { $('newSup').hidden = !$('newSup').hidden; };
 $('nsSave').onclick = async () => {
   try {
-    const s = await api('/api/suppliers', { method: 'POST', body: { name: $('nsName').value, phone: $('nsPhone').value, gstin: $('nsGstin').value } });
+    const s = await api('api/suppliers', { method: 'POST', body: { name: $('nsName').value, phone: $('nsPhone').value, gstin: $('nsGstin').value } });
     $('newSup').hidden = true;
     for (const id of ['nsName', 'nsPhone', 'nsGstin']) $(id).value = '';
     await loadBuy();
@@ -372,7 +379,7 @@ $('bFind').oninput = () => {
   ftimer = setTimeout(async () => {
     const q = $('bFind').value.trim();
     if (!q) { $('bResults').innerHTML = ''; return; }
-    const items = await api('/api/items?q=' + encodeURIComponent(q));
+    const items = await api('api/items?q=' + encodeURIComponent(q));
     $('bResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
       <div class="muted">${esc(describe(i))} · ${esc(i.barcode)}</div></div>
       ${i.kind === 'piece' && i.qty > 0 ? '<span class="muted">Already in stock</span>' : `<button class="ghost" data-add="${i.id}">Add</button>`}</div></div>`).join('')
@@ -441,7 +448,7 @@ $('bSave').onclick = async () => {
   const payments = [['cash', 'bCash'], ['upi', 'bUpi'], ['card', 'bCard'], ['bank', 'bBank']]
     .filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
   try {
-    const pu = await api('/api/purchases', { method: 'POST', body: {
+    const pu = await api('api/purchases', { method: 'POST', body: {
       client_key: buyKey, supplier_id: $('bSupplier').value, bill_no: $('bNo').value, bill_date: $('bDate').value,
       bill_total: $('bTotal').value, payments,
       lines: buyLines.map((l) => ({ item_id: l.item.id, qty: l.qty, cost: l.cost, gst_rate: l.rate })) } });
@@ -449,7 +456,7 @@ $('bSave').onclick = async () => {
     $('bDone').innerHTML = `<div class="msg ok"><strong>Saved bill ${esc(pu.bill_no)}</strong> from ${esc(pu.supplier_name)} · ${rp(pu.total_paise)}
       ${pu.due_paise > 0 ? ` · you still owe ${rp(pu.due_paise)}` : ' · fully paid'}
       ${(pu.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}<div>Stock updated for ${pu.lines.length} item(s).</div></div>
-      <a href="/labels.html?items=${labels}"><button class="primary" style="margin-top:0">Print labels for what arrived</button></a>
+      <a href="labels.html?items=${labels}"><button class="primary" style="margin-top:0">Print labels for what arrived</button></a>
       <button class="ghost" id="newBuy" style="width:100%;margin-top:12px">Enter another supplier bill</button>`;
     msg($('bSaveMsg'), '');
     $('bSave').hidden = true;
@@ -481,7 +488,7 @@ const dateText = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN
 const waLink = (mobile, text) => `https://wa.me/91${mobile}?text=${encodeURIComponent(text)}`;
 
 async function loadOrders() {
-  const list = await api(`/api/orders?scope=${orderScope}&q=${encodeURIComponent($('oq').value)}`);
+  const list = await api(`api/orders?scope=${orderScope}&q=${encodeURIComponent($('oq').value)}`);
   $('orderList').innerHTML = list.length ? list.map((o) => {
     const open = orderScope === 'active';
     return `<div class="card"><div class="row"><div><strong>${esc(o.order_no)}</strong> · ${esc(o.customer_name || 'No name')}
@@ -493,11 +500,11 @@ async function loadOrders() {
         ${['received', 'cutting', 'stitching', 'ready'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${STATUS_NAMES[s]}</option>`).join('')}</select>
         ${o.status === 'ready' ? `<button class="primary" style="margin:0;width:auto;padding:10px 14px" data-deliver="${o.id}">Deliver</button>` : ''}</div>
         <div class="row" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start">
-          <a href="/jobsheet.html?id=${o.id}" target="_blank"><button class="ghost">Job sheet</button></a>
+          <a href="jobsheet.html?id=${o.id}" target="_blank"><button class="ghost">Job sheet</button></a>
           <button class="ghost" data-tailor="${o.id}">Tailor</button>
           <button class="ghost" data-adv="${o.id}">Advance</button>
           ${o.status === 'ready' ? `<button class="ghost" data-ready-msg="${o.id}">Tell customer</button>` : ''}
-          <button class="ghost" data-ocancel="${o.id}">Cancel</button></div>`
+          <button class="ghost" data-admin data-ocancel="${o.id}">Cancel</button></div>`
       : `<div class="row" style="margin-top:8px"><span class="${o.status === 'cancelled' ? 'low' : 'good'}">${STATUS_NAMES[o.status]}</span></div>`}</div>`;
   }).join('') : `<p class="muted">${orderScope === 'active' ? 'No open orders.' : 'Nothing delivered or cancelled yet.'}</p>`;
 }
@@ -509,7 +516,7 @@ $('newOrderBtn').onclick = () => show('orderNew');
 
 $('orderList').onchange = async (e) => {
   if (!e.target.dataset.status) return;
-  try { await api(`/api/orders/${e.target.dataset.status}/status`, { method: 'POST', body: { status: e.target.value } }); } catch (err) { alert(err.message); }
+  try { await api(`api/orders/${e.target.dataset.status}/status`, { method: 'POST', body: { status: e.target.value } }); } catch (err) { alert(err.message); }
   loadOrders();
 };
 $('orderList').onclick = async (e) => {
@@ -518,26 +525,26 @@ $('orderList').onclick = async (e) => {
     if (d.tailor) {
       const name = prompt('Tailor for this order?');
       if (name === null) return;
-      const o = await api(`/api/orders/${d.tailor}`);
-      await api(`/api/orders/${d.tailor}/status`, { method: 'POST', body: { status: o.status, tailor: name } });
+      const o = await api(`api/orders/${d.tailor}`);
+      await api(`api/orders/${d.tailor}/status`, { method: 'POST', body: { status: o.status, tailor: name } });
       loadOrders();
     } else if (d.adv) {
       const amount = prompt('Advance received (₹)?');
       if (!amount) return;
       const method = (prompt('Paid by? cash, upi or card', 'cash') || '').toLowerCase();
-      await api(`/api/orders/${d.adv}/advance`, { method: 'POST', body: { amount, method } });
+      await api(`api/orders/${d.adv}/advance`, { method: 'POST', body: { amount, method } });
       loadOrders();
     } else if (d.ocancel) {
       const reason = prompt('Why is this order being cancelled? Any advance stays as credit for the customer.');
       if (!reason) return;
-      await api(`/api/orders/${d.ocancel}/cancel`, { method: 'POST', body: { reason } });
+      await api(`api/orders/${d.ocancel}/cancel`, { method: 'POST', body: { reason } });
       loadOrders();
     } else if (d.readyMsg) {
-      const o = await api(`/api/orders/${d.readyMsg}`);
+      const o = await api(`api/orders/${d.readyMsg}`);
       window.open(waLink(o.mobile, `Hello ${o.customer_name || ''}, your order ${o.order_no} is ready at ${settings.shop_name || 'our boutique'}.` +
         (o.balance_paise > 0 ? ` Balance to pay: ${rp(o.balance_paise)}.` : '') + ' Please collect it at your convenience.'), '_blank');
     } else if (d.deliver) {
-      openDeliver(await api(`/api/orders/${d.deliver}`));
+      openDeliver(await api(`api/orders/${d.deliver}`));
     }
   } catch (err) { alert(err.message); }
 };
@@ -570,9 +577,9 @@ function openDeliver(o) {
     const payments = [['cash', 'dvCash'], ['upi', 'dvUpi'], ['card', 'dvCard']].filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
     $('dvConfirm').disabled = true;
     try {
-      const done = await api(`/api/orders/${o.id}/deliver`, { method: 'POST', body: { discount: $('dvDisc').value || 0, payments } });
-      const bill = await api(`/api/bills/${done.bill.id}`);
-      const link = `${location.origin}/invoice.html?t=${done.bill.share_token}`;
+      const done = await api(`api/orders/${o.id}/deliver`, { method: 'POST', body: { discount: $('dvDisc').value || 0, payments } });
+      const bill = await api(`api/bills/${done.bill.id}`);
+      const link = `${abs('invoice.html?t=' + done.bill.share_token)}`;
       const text = `Thank you for choosing ${settings.shop_name || 'our boutique'}.\nInvoice ${bill.invoice_no}: total ${rp(bill.total_paise)}, paid ${rp(bill.paid_paise)}` +
         (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
       panel.innerHTML = `<div class="msg ok"><strong>Delivered. Invoice ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>
@@ -626,7 +633,7 @@ $('onLines').onclick = async (e) => {
   if (e.target.dataset.last !== undefined) {
     const l = onLines[e.target.dataset.last];
     if (!onCustomerId) return msg($('onMsg'), 'Enter the customer mobile number first, so we can find their earlier measurements.');
-    const m = await api(`/api/customers/${onCustomerId}/measurements?garment=${encodeURIComponent(l.garment)}`);
+    const m = await api(`api/customers/${onCustomerId}/measurements?garment=${encodeURIComponent(l.garment)}`);
     if (!m) return msg($('onMsg'), `No earlier ${esc(l.garment)} measurements for this customer.`);
     l.m = m; msg($('onMsg'), ''); renderOnLines();
   }
@@ -640,7 +647,7 @@ $('onMobile').oninput = () => {
     const digits = $('onMobile').value.replace(/\D/g, '');
     onCustomerId = null;
     if (digits.length < 10) { $('onInfo').textContent = ''; return; }
-    const c = await api('/api/customer?mobile=' + digits);
+    const c = await api('api/customer?mobile=' + digits);
     if (!c) { $('onInfo').textContent = 'New customer'; return; }
     onCustomerId = c.id;
     if (!$('onName').value) $('onName').value = c.name;
@@ -652,14 +659,14 @@ $('onSave').onclick = async () => {
   const payments = [['cash', 'onCash'], ['upi', 'onUpi'], ['card', 'onCard']].filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
   $('onSave').disabled = true;
   try {
-    const o = await api('/api/orders', { method: 'POST', body: {
+    const o = await api('api/orders', { method: 'POST', body: {
       client_key: onKey, customer: { mobile: $('onMobile').value, name: $('onName').value }, due_date: $('onDue').value, trial_date: $('onTrial').value,
       tailor: $('onTailor').value, material: $('onMaterial').value, notes: $('onNotes').value, payments,
       lines: onLines.map((l) => ({ kind: l.kind, garment: l.garment, descr: l.descr, qty: l.qty, price: l.price, measurements: l.m })) } });
     const text = `Thank you for choosing ${settings.shop_name || 'our boutique'}.\nOrder ${o.order_no}: ${o.lines.map((l) => `${l.garment} ${l.kind}`).join(', ')}.\nDelivery on ${dateText(o.due_date)}.` +
       `\nTotal ${rp(o.total_paise)}, advance paid ${rp(o.paid_paise)}, balance ${rp(o.balance_paise)}.`;
     $('onDone').innerHTML = `<div class="msg ok"><strong>Saved ${esc(o.order_no)}</strong> · due ${esc(dateText(o.due_date))} · balance ${rp(o.balance_paise)}</div>
-      <a href="/jobsheet.html?id=${o.id}" target="_blank"><button class="primary" style="margin-top:0">Print job sheet</button></a>
+      <a href="jobsheet.html?id=${o.id}" target="_blank"><button class="primary" style="margin-top:0">Print job sheet</button></a>
       <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary">Send order details on WhatsApp</button></a>
       <button class="ghost" id="newOn" style="width:100%;margin-top:12px">New order</button>`;
     $('onSave').hidden = true; $('onSaveMsg').innerHTML = '';
@@ -683,7 +690,7 @@ $('goReturns').onclick = () => show('returns');
 let rtTimer;
 $('rtQ').oninput = () => { clearTimeout(rtTimer); rtTimer = setTimeout(searchBills, 250); };
 async function searchBills() {
-  const bills = (await api('/api/bills?q=' + encodeURIComponent($('rtQ').value))).filter((b) => b.status === 'active');
+  const bills = (await api('api/bills?q=' + encodeURIComponent($('rtQ').value))).filter((b) => b.status === 'active');
   $('rtResults').innerHTML = bills.map((b) => `<div class="card"><div class="row"><div><strong>${esc(b.invoice_no)}</strong>
     <div class="muted">${esc(b.customer_name || b.mobile || 'Walk-in')} · ${esc(b.created_at.slice(0, 10))}</div></div>
     <div style="text-align:right"><div class="price">${rp(b.total_paise)}</div><button class="ghost" data-pick="${b.id}" style="margin-top:6px">Select</button></div></div></div>`).join('')
@@ -693,7 +700,7 @@ $('rtResults').onclick = (e) => { if (e.target.dataset.pick) selectBill(Number(e
 $('rtOther').onclick = () => { rtBill = null; $('rtBill').hidden = true; $('rtFind').hidden = false; $('rtMsg').innerHTML = ''; searchBills(); };
 
 async function selectBill(id) {
-  rtBill = await api('/api/bills/' + id);
+  rtBill = await api('api/bills/' + id);
   rtSel = {}; rtNew = []; rtLate = false; rtMode = 'refund'; rtKey = crypto.randomUUID(); rtDone = false;
   for (const f of ['rtReason', 'xpCash', 'xpUpi', 'xpCard', 'rfCash', 'rfUpi', 'rfCard']) $(f).value = '';
   $('rtFind').hidden = true; $('rtBill').hidden = false; $('rtDone').innerHTML = ''; $('rtSave').hidden = false; $('rtMsg').innerHTML = '';
@@ -739,7 +746,7 @@ $('rtFindNew').oninput = () => {
   rtNewTimer = setTimeout(async () => {
     const q = $('rtFindNew').value.trim();
     if (!q) { $('rtNewResults').innerHTML = ''; return; }
-    const items = await api('/api/items?q=' + encodeURIComponent(q));
+    const items = await api('api/items?q=' + encodeURIComponent(q));
     $('rtNewResults')._items = items;
     $('rtNewResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
       <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold') : i.qty + ' in stock'}</div></div>
@@ -816,27 +823,27 @@ $('rtSave').onclick = async () => {
     let cn, bill = null;
     if (rtMode === 'exchange') {
       if (!rtNew.length) throw new Error('Add the items the customer is taking.');
-      const res = await api('/api/exchanges', { method: 'POST', body: { ...base,
+      const res = await api('api/exchanges', { method: 'POST', body: { ...base,
         new_bill: { lines: rtNew.map((l) => ({ item_id: l.item.id, qty: l.qty })), payments: pick([['cash', 'xpCash'], ['upi', 'xpUpi'], ['card', 'xpCard']]) } } });
       cn = res.credit_note; bill = res.bill;
     } else {
-      cn = await api('/api/returns', { method: 'POST', body: base });
+      cn = await api('api/returns', { method: 'POST', body: base });
     }
     finishReturn(cn, bill);
   } catch (e) {
     const late = /return period/.test(e.message);
-    msg($('rtSaveMsg'), esc(e.message) + (late ? '<div style="margin-top:8px"><button class="ghost" id="rtLateBtn">Allow this late return</button></div>' : ''));
-    if (late) $('rtLateBtn').onclick = () => { rtLate = true; $('rtSaveMsg').innerHTML = ''; $('rtSave').click(); };
+    msg($('rtSaveMsg'), esc(e.message) + (late ? (isAdmin() ? '<div style="margin-top:8px"><button class="ghost" id="rtLateBtn">Allow this late return</button></div>' : '<div class="muted" style="margin-top:8px">Only an admin can approve a late return. Ask the owner to do it from their own sign-in.</div>') : ''));
+    if (late && isAdmin()) $('rtLateBtn').onclick = () => { rtLate = true; $('rtSaveMsg').innerHTML = ''; $('rtSave').click(); };
   } finally {
     $('rtSave').disabled = false;
   }
 };
 
 function finishReturn(cn, bill) {
-  const cnLink = `${location.origin}/creditnote.html?t=${cn.share_token}`;
+  const cnLink = `${abs('creditnote.html?t=' + cn.share_token)}`;
   const refunded = cn.refunds.reduce((a, r) => a + r.amount_paise, 0);
   const applied = cn.applied.reduce((a, r) => a + r.amount_paise, 0);
-  const invLink = bill ? `${location.origin}/invoice.html?t=${bill.share_token}` : '';
+  const invLink = bill ? `${abs('invoice.html?t=' + bill.share_token)}` : '';
   const text = `${settings.shop_name || 'Our boutique'}: credit note ${cn.cn_no} for ${rp(cn.total_paise)} against invoice ${cn.invoice_no}.` +
     (refunded ? ` Refunded ${rp(refunded)}.` : '') + (cn.store_credit_paise > 0 ? ` ${rp(cn.store_credit_paise)} is kept as credit on your account.` : '') +
     (bill ? ` New invoice ${bill.invoice_no}: ${invLink}` : '') + `\nCredit note: ${cnLink}`;
@@ -890,7 +897,7 @@ async function loadReport() {
   else [from, to] = presetRange(rpPreset);
   msg($('rpMsg'), '');
   let r;
-  try { r = await api(`/api/reports?from=${from}&to=${to}`); } catch (e) { $('rpBody').innerHTML = ''; return msg($('rpMsg'), esc(e.message)); }
+  try { r = await api(`api/reports?from=${from}&to=${to}`); } catch (e) { $('rpBody').innerHTML = ''; return msg($('rpMsg'), esc(e.message)); }
   const s = r.sales, g = r.gst, ot = g.output_total;
   const maxDay = Math.max(1, ...r.daily.map((d) => Math.abs(d.net_sales_paise)));
 
@@ -948,9 +955,82 @@ async function loadReport() {
   const q = `from=${from}&to=${to}`;
   const downloads = sec('Download for your accountant', `<p class="muted">Opens in Excel.</p>
     <div class="row" style="flex-wrap:wrap;gap:8px;justify-content:flex-start">
-      <a href="/api/reports/gst-summary.csv?${q}"><button class="ghost">GST summary</button></a>
-      <a href="/api/reports/sales-register.csv?${q}"><button class="ghost">Sales register</button></a>
-      <a href="/api/reports/purchase-register.csv?${q}"><button class="ghost">Purchase register</button></a></div>`);
+      <a href="api/reports/gst-summary.csv?${q}"><button class="ghost">GST summary</button></a>
+      <a href="api/reports/sales-register.csv?${q}"><button class="ghost">Sales register</button></a>
+      <a href="api/reports/purchase-register.csv?${q}"><button class="ghost">Purchase register</button></a></div>`);
 
   $('rpBody').innerHTML = sales + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
 }
+
+
+// ================= ACCOUNT, PEOPLE, ACTIVITY =================
+function drawAccount() {
+  $('meName').textContent = window.me.name;
+  $('meRole').textContent = (isAdmin() ? 'Admin' : 'Biller') + ' · ' + window.me.username;
+}
+$('logout').onclick = async () => { try { await api('api/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* already signed out */ } location.reload(); };
+$('savePw').onclick = async () => {
+  try {
+    await api('api/auth/password', { method: 'POST', body: { current: $('pwCur').value, next: $('pwNew').value } });
+    $('pwCur').value = $('pwNew').value = '';
+    msg($('pwMsg'), 'Password changed. Other phones you were signed in on are signed out.', true);
+  } catch (e) { msg($('pwMsg'), esc(e.message)); }
+};
+$('openUsers').onclick = () => show('users');
+$('openActivity').onclick = () => show('activity');
+for (const b of document.querySelectorAll('[data-back]')) b.onclick = () => show('shop');
+
+const ago = (ms) => {
+  if (!ms) return 'never signed in';
+  const m = Math.round((Date.now() - ms) / 60000);
+  return 'last in ' + (m < 2 ? 'just now' : m < 90 ? m + ' min ago' : m < 2160 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago');
+};
+async function loadUsers() {
+  const users = await api('api/users');
+  $('userList').innerHTML = users.map((u) => {
+    const self = u.id === window.me.id;
+    return `<div class="card" style="${u.active ? '' : 'opacity:.6'}"><div class="row"><div><strong>${esc(u.name)}</strong>${self ? ' <span class="muted">(you)</span>' : ''}
+      <div class="muted">${esc(u.username)} · ${ago(u.last_login_at)}</div></div>
+      <span class="tag">${u.role === 'admin' ? 'Admin' : 'Biller'}${u.active ? '' : ' · off'}</span></div>
+      ${self ? '' : `<div class="row" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap">
+        <button class="ghost" data-role="${u.id}" data-to="${u.role === 'admin' ? 'biller' : 'admin'}">Make ${u.role === 'admin' ? 'biller' : 'admin'}</button>
+        <button class="ghost" data-active="${u.id}" data-to="${u.active ? 0 : 1}">${u.active ? 'Switch off' : 'Switch on'}</button></div>`}
+      <details><summary>Set a new password</summary><input type="password" autocomplete="new-password" placeholder="At least 8 characters" data-pw="${u.id}">
+        <button class="ghost" style="margin-top:8px" data-setpw="${u.id}">Save password</button></details></div>`;
+  }).join('');
+}
+$('userList').onclick = async (e) => {
+  const d = e.target.dataset;
+  try {
+    if (d.role) await api(`api/users/${d.role}`, { method: 'PUT', body: { role: d.to } });
+    else if (d.active) await api(`api/users/${d.active}`, { method: 'PUT', body: { active: d.to === '1' } });
+    else if (d.setpw) {
+      await api(`api/users/${d.setpw}/password`, { method: 'POST', body: { password: document.querySelector(`[data-pw="${d.setpw}"]`).value } });
+      msg($('userMsg'), 'Password changed. They are signed out everywhere and must sign in again.', true);
+      return loadUsers();
+    } else return;
+    msg($('userMsg'), '');
+    loadUsers();
+  } catch (err) { msg($('userMsg'), esc(err.message)); }
+};
+$('addUser').onclick = async () => {
+  try {
+    await api('api/users', { method: 'POST', body: { name: $('uName').value, username: $('uUser').value, password: $('uPass').value, role: $('uRole').value } });
+    for (const id of ['uName', 'uUser', 'uPass']) $(id).value = '';
+    msg($('userMsg'), 'Added. Give them their username and password; they can change the password themselves under More.', true);
+    loadUsers();
+  } catch (err) { msg($('userMsg'), esc(err.message)); }
+};
+
+const LOG_NAMES = { login: 'Signed in', logout: 'Signed out', login_failed: 'Failed sign-in', login_locked: 'Locked after wrong passwords', setup: 'Shop set up', user_created: 'Person added', user_changed: 'Person changed', password_reset: 'Password reset by admin', password_changed: 'Password changed', export: 'Downloaded', change: 'Changed' };
+async function loadActivity() {
+  const rows = await api('api/audit?limit=200');
+  $('activityList').innerHTML = rows.length ? rows.map((r) => {
+    const t = new Date(r.at);
+    const bad = r.action === 'login_failed' || r.action === 'login_locked';
+    return `<div class="card"><div class="row"><strong class="${bad ? 'low' : ''}">${esc(LOG_NAMES[r.action] || r.action)}</strong>
+      <span class="muted">${t.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${t.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span></div>
+      <div class="muted">${esc(r.user_name || 'Not signed in')}${r.detail ? ' · ' + esc(r.detail) : ''}</div></div>`;
+  }).join('') : '<p class="muted">Nothing yet.</p>';
+}
+drawAccount();

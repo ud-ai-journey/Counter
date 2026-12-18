@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { openDb } from '../db.mjs';
-import { saveSettings, getSettings, THEME_IDS, Bad } from '../billing.mjs';
+import { saveSettings, getSettings, THEME_IDS, THEME_COLORS, Bad } from '../billing.mjs';
 
 // Load the browser file without a browser: it only needs a bare global.
 const sandbox = { globalThis: null };
@@ -14,6 +14,7 @@ const Theme = sandbox.Theme;
 test('server and browser agree on the list of themes', () => {
   assert.deepEqual(Object.keys(Theme.THEMES), THEME_IDS);
   assert.equal(Theme.DEFAULT, THEME_IDS[0]);
+  for (const [id, t] of Object.entries(Theme.THEMES)) assert.equal(THEME_COLORS[id], t.brand, `${id}: the home-screen colour must match the theme`);
 });
 
 test('every theme is readable (WCAG AA, 4.5:1) for the pairs the app actually uses', () => {
@@ -43,7 +44,7 @@ test('own colour applies on light themes, is ignored on the dark one, unknown th
   assert.notEqual(light.brand, Theme.THEMES.jasmine.brand);
   assert.ok(light.custom && Theme.contrast(light.brand, '#ffffff') >= 4.5);
   assert.equal(Theme.resolve({ theme: 'midnight', brand_color: '#ff0000' }).brand, Theme.THEMES.midnight.brand);
-  assert.equal(Theme.resolve({ theme: 'nope' }).id, 'silk');
+  assert.equal(Theme.resolve({ theme: 'nope' }).id, 'tillo');
   assert.equal(Theme.resolve({ theme: 'silk', brand_color: 'javascript:1' }).brand, Theme.THEMES.silk.brand);
 });
 
@@ -54,7 +55,7 @@ test('printed documents never use the dark theme gold on white paper', () => {
 
 test('settings: theme, colour and tagline are validated and saved', () => {
   const db = openDb(':memory:');
-  assert.equal(getSettings(db).theme, 'silk');
+  assert.equal(getSettings(db).theme, 'tillo');
   saveSettings(db, { theme: 'ikat', brand_color: '#336699', tagline: 'Sarees and more' });
   const s = getSettings(db);
   assert.deepEqual([s.theme, s.brand_color, s.tagline], ['ikat', '#336699', 'Sarees and more']);
@@ -64,4 +65,32 @@ test('settings: theme, colour and tagline are validated and saved', () => {
     assert.throws(() => saveSettings(db, bad), Bad, JSON.stringify(bad));
   }
   assert.equal(getSettings(db).theme, 'ikat'); // a refused save changes nothing
+});
+
+test('the accent is a real colour on every theme, and follows an own brand colour', () => {
+  for (const [id, t] of Object.entries(Theme.THEMES)) assert.ok(!t.accent || Theme.isHex(t.accent), id);
+  assert.equal(Theme.THEMES.tillo.accent, '#a0cd0f');
+  const custom = Theme.resolve({ theme: 'tillo', brand_color: '#336699' });
+  assert.equal(custom.accent, custom.brand);
+});
+
+test('brand files exist: icons are PNGs of the sizes the manifest promises, and the pages point at real logo files', () => {
+  const pub = new URL('../public/', import.meta.url);
+  const size = (f) => { const b = fs.readFileSync(new URL(f, pub)); assert.equal(b.subarray(1, 4).toString(), 'PNG', f); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+  assert.deepEqual(size('icon-192.png'), [192, 192]);
+  assert.deepEqual(size('icon-512.png'), [512, 512]);
+  assert.deepEqual(size('apple-touch-icon.png'), [180, 180]);
+  assert.deepEqual(size('favicon-32.png'), [32, 32]);
+  const [w, h] = size('brand/tillo-logo.png');
+  assert.ok(w >= 800 && w / h > 2.5 && w / h < 3.5, `logo is ${w}x${h}`);
+  const html = fs.readFileSync(new URL('index.html', pub), 'utf8');
+  for (const [, ref] of html.matchAll(/(?:src|href)="((?:brand\/|icon|apple|favicon)[^"]+)"/g)) assert.ok(fs.existsSync(new URL(ref, pub)), `index.html points at missing ${ref}`);
+});
+
+test('the sign-in screen and More credit fawlabs.in, with a safe external link', () => {
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const links = [...html.matchAll(/<a href="https:\/\/fawlabs\.in"([^>]*)>/g)];
+  assert.equal(links.length, 2);
+  for (const [, attrs] of links) assert.match(attrs, /rel="noopener"/);
+  assert.ok(html.includes('Powered by <a href="https://fawlabs.in"'));
 });

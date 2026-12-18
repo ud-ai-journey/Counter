@@ -8,6 +8,7 @@
 
   // The first entry is the default. `docBrand` is the colour used on printed/shared documents (always on white paper).
   const THEMES = {
+    tillo:    { name: 'Tillo',           note: 'Deep green with lime',   dark: false, display: SANS,  ...LIGHT, brand: '#004441', accent: '#a0cd0f', soft: '#e3efed', bg: '#f5f9f8', ink: '#0e1f1d', muted: '#536966', line: '#d8e3e1' },
     silk:     { name: 'Saree Silk',      note: 'Deep maroon on ivory',   dark: false, display: SERIF, ...LIGHT, brand: '#7a1f4d', soft: '#f3e8ee', bg: '#fbf8f9', ink: '#241a20', muted: '#6f6169', line: '#e6dde2' },
     zari:     { name: 'Temple Zari',     note: 'Antique gold on cream',  dark: false, display: SERIF, ...LIGHT, brand: '#7a5200', soft: '#f6ecd6', bg: '#fcfaf4', ink: '#2a2218', muted: '#6b6253', line: '#e8e0cc' },
     jasmine:  { name: 'Jasmine',         note: 'Fresh green, light',     dark: false, display: SANS,  ...LIGHT, brand: '#1d6b57', soft: '#e3f1ec', bg: '#f7faf8', ink: '#15241f', muted: '#587068', line: '#dbe7e2' },
@@ -18,7 +19,7 @@
                 card: '#1e1a18', ok: '#5fcf95', okSoft: '#14301f', bad: '#ff8a80', badSoft: '#3a1a18', onBrand: '#1a1208',
                 brand: '#d9a84e', soft: '#2c2418', bg: '#141110', ink: '#f4ece4', muted: '#a99d94', line: '#3a322d' },
   };
-  const DEFAULT = 'silk';
+  const DEFAULT = 'tillo';
 
   // ---- colour maths (also used by the tests to prove every theme is readable)
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -42,6 +43,7 @@
     if (!t.dark && isHex(s.brand_color)) {
       out.brand = readableBrand(s.brand_color);
       out.soft = mix(out.brand, '#ffffff', 0.9);
+      out.accent = out.brand;
       out.custom = true;
     }
     out.docBrand = t.docBrand || out.brand;
@@ -55,6 +57,7 @@
     const set = (k, v) => el.style.setProperty('--' + k, v);
     set('brand', doc ? t.docBrand : t.brand);
     set('display', t.display);
+    set('accent', t.accent || t.brand);  // a small decorative colour (never used for text)
     if (!doc) {
       for (const k of ['soft', 'bg', 'card', 'ink', 'muted', 'line', 'ok', 'ok-soft', 'bad', 'bad-soft']) {
         set(k, t[k.replace(/-(\w)/g, (_, c) => c.toUpperCase())]);
