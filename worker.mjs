@@ -4,6 +4,7 @@
 //                 so one shop's data can never be reached from another shop's object.
 import { DurableObject } from 'cloudflare:workers';
 import { createApp, serveStatic, stripBase, cleanBase } from './app.mjs';
+import { previewTags } from './preview.mjs';
 import { configureAuth } from './auth.mjs';
 import { migrate } from './dbcore.mjs';
 import { DoDb } from './db-do.mjs';
@@ -42,6 +43,13 @@ export default {
     if (s.path.startsWith('/api/') || s.path === '/manifest.webmanifest') {
       return env.SHOP.get(env.SHOP.idFromName(tenantFor(request, env))).fetch(request);
     }
-    return serveStatic(url, { base, readAsset: assetReader(env) });
+    // Invoice and credit-note pages get their link-preview tags from the shop's object, which holds the data (the same public address the page itself uses).
+    const publicHost = String(env.PUBLIC_HOST || '').trim().toLowerCase();
+    const origin = publicHost && (request.headers.get('x-forwarded-host') || '').toLowerCase() === publicHost ? `https://${publicHost}` : url.origin;
+    const previewFor = async (kind, token) => {
+      const r = await env.SHOP.get(env.SHOP.idFromName(tenantFor(request, env))).fetch(new Request(`${url.origin}${base}/api/${kind}/${encodeURIComponent(token)}`));
+      return r.ok ? previewTags(kind, await r.json(), { origin, base, token }) : '';
+    };
+    return serveStatic(url, { base, readAsset: assetReader(env), previewFor });
   },
 };

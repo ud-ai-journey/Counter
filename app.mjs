@@ -6,6 +6,7 @@ import * as orders from './orders.mjs';
 import * as returns from './returns.mjs';
 import * as reports from './reports.mjs';
 import * as logo from './logo.mjs';
+import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
 // This file speaks only standard web Request/Response, so the same code runs in Node (local use and tests, see server.mjs)
@@ -140,10 +141,10 @@ export function stripBase(url, base) {
 const ext = (p) => { const i = p.lastIndexOf('.'); return i > p.lastIndexOf('/') ? p.slice(i) : ''; };
 
 // The app's own files (pages, scripts, images). `readAsset(path)` returns the file's bytes, or null if there is none.
-export async function serveStatic(url, { base = '', readAsset }) {
+export async function serveStatic(url, { base = '', readAsset, previewFor }) {
   const s = stripBase(url, base);
   if (s.redirect) return s.redirect;
-  return staticFile(s.path, base, readAsset);
+  return staticFile(s.path, base, readAsset, { token: url.searchParams.get('t') ?? '', previewFor });
 }
 // A mistyped address shows a small page with a way back, not raw code. (Addresses under /api keep their plain JSON answers.)
 function notFoundPage(base) {
@@ -154,7 +155,7 @@ a{display:inline-block;margin-top:14px;padding:12px 22px;border-radius:12px;back
   return new Response(html, { status: 404, headers: { ...SECURITY, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-async function staticFile(path, base, readAsset) {
+async function staticFile(path, base, readAsset, { token = '', previewFor } = {}) {
   let rel = path === '/' ? '/index.html' : path;
   let parts;
   try { parts = rel.split('/').map(decodeURIComponent); } catch { return reply(400, { error: 'Bad path' }); }
@@ -163,9 +164,17 @@ async function staticFile(path, base, readAsset) {
   if (!bytes && !ext(rel)) { bytes = await readAsset(rel + '.html'); if (bytes) rel += '.html'; } // clean addresses: /welcome shows welcome.html
   if (!bytes) return notFoundPage(base);
   // Every page learns where it lives from a <base> tag, so all its relative addresses (api/..., invoice.html) resolve under the sub-path.
-  const body = ext(rel) === '.html' ? new TextDecoder().decode(bytes).replace('<head>', `<head>\n<base href="${base}/">`) : bytes;
-  return new Response(body, { status: 200, headers: { ...SECURITY, 'content-type': types[ext(rel)] ?? 'application/octet-stream',
-    'cache-control': rel.startsWith('/vendor/') ? 'public, max-age=86400' : 'no-cache' } });
+  let body = ext(rel) === '.html' ? new TextDecoder().decode(bytes).replace('<head>', `<head>\n<base href="${base}/">`) : bytes;
+  const headers = { ...SECURITY, 'content-type': types[ext(rel)] ?? 'application/octet-stream', 'cache-control': rel.startsWith('/vendor/') ? 'public, max-age=86400' : 'no-cache' };
+  const kind = PREVIEW_PAGES[rel.slice(1)];
+  if (kind) { // an invoice or credit note: never listed by search engines; and the tags that make a pasted link show the shop's name and logo
+    let tags = '';
+    if (token && previewFor) { try { tags = (await previewFor(kind, token)) || ''; } catch { tags = ''; } }
+    body = body.replace('</head>', `${NOINDEX}\n${tags}\n</head>`);
+    headers['x-robots-tag'] = 'noindex, nofollow';
+    headers['cache-control'] = 'no-store';
+  }
+  return new Response(body, { status: 200, headers });
 }
 
 // `options.env` holds the settings (BASE_PATH, SETUP_CODE, COOKIE_SECURE, TRUST_PROXY); `options.readAsset` serves the app's files
@@ -393,7 +402,12 @@ export function createApp(db, options = {}) {
           icons: [{ src: `${base}/icon-192.png`, sizes: '192x192', type: 'image/png' }, { src: `${base}/icon-512.png`, sizes: '512x512', type: 'image/png' }] }, { 'content-type': 'application/manifest+json', 'cache-control': 'no-cache' });
       }
       if (!options.readAsset) return notFoundPage(base);
-      return await staticFile(path, base, options.readAsset);
+      // The address visitors really used: fawlabs.in when it passes /tillo through, otherwise this server's own address.
+      const origin = viaProxy(request) ? `https://${publicHost}` : url.origin;
+      const previewFor = (kind, token) => {
+        try { return previewTags(kind, kind === 'invoice' ? billing.getBillByToken(db, token) : returns.getCreditNoteByToken(db, token), { origin, base, token }); } catch { return ''; }
+      };
+      return await staticFile(path, base, options.readAsset, { token: url.searchParams.get('t') ?? '', previewFor });
     } catch (e) {
       if (e instanceof auth.Denied) return reply(e.status, { error: e.message, code: e.code });
       if (e instanceof Bad) return reply(400, { error: e.message });

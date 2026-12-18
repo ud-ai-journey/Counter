@@ -217,3 +217,46 @@ test('on Cloudflare: the logo is stored, served as a picture to anyone, survives
   assert.equal((await browser(w.base).get('/api/brand')).data.logo_v, saved.data.logo_v);
   await w.stop();
 });
+
+test('on Cloudflare: an invoice link carries the shop\'s name and logo for link previews, a wrong link carries nothing, and the addresses are the public ones', { timeout: 180000 }, async () => {
+  const persist = mkdtempSync(join(tmpdir(), 'tillo-e2e-preview-'));
+  const w = await startWorker({ BASE_PATH: '/tillo', PUBLIC_HOST: 'fawlabs.in', COOKIE_SECURE: '0' }, persist);
+  const via = { 'x-forwarded-host': 'fawlabs.in', 'x-forwarded-for': '203.0.113.7', origin: 'https://fawlabs.in' };
+  let cookie = '';
+  const api = async (method, path, body) => {
+    const r = await fetch(w.base + '/tillo' + path, { method, redirect: 'manual', headers: { ...via, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  };
+  assert.equal((await api('POST', '/api/auth/setup', { name: 'Owner', username: 'owner', password: 'correct horse', shop_name: 'Cloud "Boutique" & Co' })).status, 201);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 20, 8, 6, 0, 0, 0, 1, 2, 3, 4, ...new Array(80).fill(5), 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  const logo = await api('PUT', '/api/logo', { image: `data:image/png;base64,${Buffer.from(png).toString('base64')}` });
+  assert.equal(logo.status, 200);
+  const item = (await api('POST', '/api/products', { name: 'Saree', kind: 'variant', variants: [{ price: 1500, qty: 5, size: 'F', colour: 'R' }] })).data[0];
+  const bill = (await api('POST', '/api/bills', { client_key: 'k1', lines: [{ item_id: item.id, qty: 1 }], customer: { mobile: '9848012345', name: 'L' }, payments: [{ method: 'cash', amount: 1000 }] })).data;
+  const tag = (h, p) => (h.match(new RegExp(`<meta (?:property|name)="${p}" content="([^"]*)"`)) ?? [])[1];
+  const open = (path) => fetch(w.base + '/tillo' + path, { headers: { 'x-forwarded-host': 'fawlabs.in' } });
+
+  const res = await open(`/invoice.html?t=${bill.share_token}`);
+  assert.equal(res.status, 200); assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+  const html = await res.text();
+  assert.match(tag(html, 'og:title'), /^Invoice INV\/\d\d-\d\d\/00001 from Cloud &quot;Boutique&quot; &amp; Co$/);
+  assert.equal(tag(html, 'og:description'), 'Total ₹1,500. Balance due ₹500. Tap to see your GST invoice.');
+  assert.equal(tag(html, 'og:url'), `https://fawlabs.in/tillo/invoice?t=${bill.share_token}`);
+  assert.equal(tag(html, 'og:image'), `https://fawlabs.in/tillo/api/logo?v=${logo.data.logo_v}`);
+  assert.ok(html.includes('<base href="/tillo/">'));
+  // the logo address in the tags really serves the logo, to anyone
+  const img = await fetch(`${w.base}/tillo/api/logo?v=${logo.data.logo_v}`);
+  assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png');
+  // a wrong link: still a page, no preview, no shop name, still kept out of search engines
+  const bad = await open('/invoice?t=not-a-real-token');
+  assert.equal(bad.status, 200); assert.equal(bad.headers.get('x-robots-tag'), 'noindex, nofollow');
+  const badHtml = await bad.text();
+  assert.equal(tag(badHtml, 'og:title'), undefined); assert.ok(!badHtml.includes('Boutique'));
+  // a credit note
+  const cn = (await api('POST', '/api/returns', { client_key: 'r1', bill_id: bill.id, reason: 'x', lines: [{ bill_line_id: bill.lines[0].id, qty: 1, condition: 'resalable' }], refunds: [] })).data;
+  const cnHtml = await (await open(`/creditnote?t=${cn.share_token}`)).text();
+  assert.match(tag(cnHtml, 'og:title'), /^Credit note CN\/\d\d-\d\d\/00001 from Cloud /);
+  assert.equal(tag(cnHtml, 'og:url'), `https://fawlabs.in/tillo/creditnote?t=${cn.share_token}`);
+  await w.stop();
+});
