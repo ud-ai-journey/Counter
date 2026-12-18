@@ -131,7 +131,7 @@
 <div id="auth">
   <div class="hero" id="authHero" hidden><img src="brand/tillo-logo.png" alt="Tillo: billing, inventory, GST"></div>
   <div class="top" id="authTop"><img class="logo" data-brand-logo hidden alt=""><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></div>
-  <form id="loginForm" autocomplete="on">
+  <form id="loginForm" autocomplete="on" hidden>  <!-- shown by auth.js only once it knows nobody is signed in, so a signed-in person never sees it flash -->
     <h2 style="margin-top:24px">Sign in</h2>
     <div id="loginMsg"></div>
     <label for="liUser">Username</label><input id="liUser" name="username" autocapitalize="none" autocorrect="off" autocomplete="username">

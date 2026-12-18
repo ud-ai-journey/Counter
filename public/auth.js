@@ -56,6 +56,7 @@
     Theme.remember(brand);
     Theme.apply(me.needs_setup ? { ...brand, shop_name: '', tagline: '' } : brand); // before set-up the name is just a placeholder
   } catch (e) {
+    $('loginForm').hidden = false; // the form carries the message
     return msg($('loginMsg'), 'Cannot reach the server. Check your connection and reload.');
   }
   if (state.user) return afterSignIn();
