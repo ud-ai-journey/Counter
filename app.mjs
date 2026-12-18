@@ -273,9 +273,9 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/orders\/(\d+)\/cancel$/, 'admin', async (c) => orders.cancelOrder(db, id(c.m), await c.body()), (c) => `Cancelled order #${id(c.m)}: ${c.bodyText}`],
     ['GET', /^\/api\/dashboard$/, 'admin', () => reports.getDashboard(db, new Date(now()))],
     ['GET', /^\/api\/reports$/, 'admin', (c) => reports.getReport(db, reports.parseRange(c.url.searchParams.get('from'), c.url.searchParams.get('to')))],
-    ['GET', /^\/api\/reports\/(sales-register|purchase-register|gst-summary)\.csv$/, 'admin', (c) => {
+    ['GET', /^\/api\/reports\/(sales-register|purchase-register|gst-summary|profit)\.csv$/, 'admin', (c) => {
       const range = reports.parseRange(c.url.searchParams.get('from'), c.url.searchParams.get('to'));
-      const body = c.m[1] === 'sales-register' ? reports.salesRegisterCsv(db, range) : c.m[1] === 'purchase-register' ? reports.purchaseRegisterCsv(db, range) : reports.gstSummaryCsv(db, range);
+      const body = c.m[1] === 'sales-register' ? reports.salesRegisterCsv(db, range) : c.m[1] === 'purchase-register' ? reports.purchaseRegisterCsv(db, range) : c.m[1] === 'profit' ? reports.profitCsv(db, range) : reports.gstSummaryCsv(db, range);
       return { file: '﻿' + body, type: 'text/csv; charset=utf-8', name: `${c.m[1]}-${range.from}-to-${range.to}.csv` }; // the BOM makes Excel read ₹ and Indian names correctly
     }, (c) => `Downloaded ${c.m[1]}`],
     ['GET', /^\/api\/backup\.json$/, 'admin', () => ({ file: JSON.stringify({ app: 'tillo', made_at: new Date(now()).toISOString(), tables: dumpAll(db) }, null, 1), name: `tillo-backup-${new Date(now()).toISOString().slice(0, 10)}.json`, type: 'application/json' }), () => 'Downloaded a full backup'],

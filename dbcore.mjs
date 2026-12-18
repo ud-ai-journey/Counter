@@ -272,6 +272,8 @@ export function migrate(db) {
     if (!db.prepare(`pragma table_info(${table})`).all().some((c) => c.name === col)) db.exec(`alter table ${table} add column ${col} ${def}`);
   };
   for (const t of ['bills', 'credit_notes', 'orders', 'purchases']) addColumn(t, 'created_by', 'integer references users(id)');
+  // What a stock item cost (before GST) at the moment it was sold, so profit does not change when a later supplier bill changes the price. Empty on bills made before this existed.
+  addColumn('bill_lines', 'unit_cost_paise', 'integer');
   // Two-factor sign-in and the longer lockouts. The secret is stored encrypted, never as plain text.
   addColumn('users', 'strikes', 'integer not null default 0');            // how many lockouts in a row: each one lasts longer
   addColumn('users', 'totp_secret', 'text');                              // encrypted authenticator secret, once switched on

@@ -1017,12 +1017,26 @@ async function loadReport() {
     <div class="row" style="flex-wrap:wrap;gap:8px;justify-content:flex-start">
       <a href="api/reports/gst-summary.csv?${q}"><button class="ghost">GST summary</button></a>
       <a href="api/reports/sales-register.csv?${q}"><button class="ghost">Sales register</button></a>
-      <a href="api/reports/purchase-register.csv?${q}"><button class="ghost">Purchase register</button></a></div>`);
+      <a href="api/reports/purchase-register.csv?${q}"><button class="ghost">Purchase register</button></a>
+      <a href="api/reports/profit.csv?${q}"><button class="ghost">Profit on goods</button></a></div>`);
 
   const staff = r.staff.length ? sec('Sales by person', `<table class="t">${thead(['Person', 'Bills', 'Sales', 'Returns', 'Net'])}
     ${r.staff.map((x) => trow([esc(x.name), x.bills, rp(x.sales_paise), x.returns_paise ? '−' + rp(x.returns_paise) : '–', rp(x.net_paise)])).join('')}</table>`, 'A return counts for the person who handled it') : '';
 
-  $('rpBody').innerHTML = sales + staff + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
+  // Profit on goods. Costs are what the shop paid, before GST, kept on each bill. Work (stitching, embroidery) has no costs recorded, so it is income only.
+  const pf = r.profit, pg = pf.goods, at = pf.attention;
+  const pct = (v) => (v === null ? '–' : v + '%');
+  const profit = sec('Profit on goods', `
+    <div class="big" style="${pg.profit_paise < 0 ? 'color:var(--bad)' : ''}">${rp(pg.profit_paise)}</div><div class="muted">gross profit${pg.margin_pct === null ? '' : `, ${pg.margin_pct}% of sales`}</div>
+    <table class="t">${trow(['Sales before GST', rp(pg.revenue_paise)])}${trow(['What the goods cost', '−' + rp(pg.cost_paise)])}${trow(['Pieces sold, after returns', pg.units])}
+      ${pf.written_off_paise ? trow(['Cost lost on damaged returns', rp(pf.written_off_paise)]) : ''}</table>
+    ${at.revenue_without_cost_paise > 0 ? `<div class="card" style="background:var(--bad-soft);margin-top:10px"><strong>${rp(at.revenue_without_cost_paise)} of sales is not counted</strong><div class="muted">No cost is recorded for ${at.products_without_cost.map(esc).join(', ')}, so its profit cannot be worked out. Enter a supplier bill for it and it counts from the next sale.</div></div>` : ''}
+    ${at.estimated_lines ? `<p class="muted">${at.estimated_lines} sale line(s) were billed before costs were kept, so today's cost was used for them.</p>` : ''}
+    ${pf.by_product.length ? `<details style="margin-top:10px"><summary>By product (${pf.by_product.length})</summary><table class="t">${thead(['Product', 'Sold', 'Profit', 'Margin'])}
+      ${pf.by_product.map((x) => trow([esc(x.name) + (x.partly_uncosted ? '<div class="low">some sales not counted: no cost</div>' : ''), x.units, `<span style="${x.profit_paise < 0 ? 'color:var(--bad)' : ''}">${rp(x.profit_paise)}</span>`, pct(x.margin_pct)])).join('')}</table></details>` : ''}
+    ${pf.work_income_paise ? `<div class="row muted" style="margin-top:10px"><span>Stitching and embroidery income (before GST)</span><strong>${rp(pf.work_income_paise)}</strong></div><div class="muted">Not counted as profit: tailor and material costs are not recorded.</div>` : ''}
+    <p class="muted">Before rent, salaries and other expenses. Cost is what you last paid for the item when it was sold.</p>`, 'Sales before GST minus what the goods cost');
+  $('rpBody').innerHTML = sales + profit + staff + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
 }
 
 

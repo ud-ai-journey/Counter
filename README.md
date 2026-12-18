@@ -57,6 +57,17 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 The server enforces this. Every route is listed in `server.mjs` with who may use it; a route that is not listed does not exist.
 A test walks that table and checks each route for each kind of user.
 
+## Profit report (admin only)
+
+More → Reports → "Profit on goods", and a download ("Profit on goods") for your accountant.
+
+- **Gross profit on goods = sales before GST − what the goods cost (before GST).** Discounts lower it. Cancelled bills are left out.
+- **Cost** is what the shop last paid for the item when it was sold (from the supplier bill), kept on the bill line. A later, dearer supplier bill changes new sales only, never old profit. Bills made before this was added use today's cost and say so.
+- **Returns:** goods that go back on the shelf take their cost back; a *damaged* return keeps its cost, which is shown as "cost lost". A return counts on the day it is made.
+- **Goods with no cost recorded** (never entered on a supplier bill) are **not** counted in the profit, and the screen says how much sales that is. Otherwise they would look like 100% profit.
+- **Stitching and embroidery** are shown as income only. Tailor and material costs are not recorded, so no profit is claimed for them.
+- This is *gross* profit: it does not subtract rent, salaries, electricity or other expenses, and it is not an accounting profit and loss.
+
 ## Settings you can change (environment variables)
 
 | Name | Meaning |

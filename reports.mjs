@@ -153,6 +153,7 @@ export function getReport(db, range, now = new Date()) {
       output_tax_paise: outputTax, input_tax_paise: inputTax, net_payable_paise: outputTax - inputTax,
     },
     daily, top, categories, damaged,
+    profit: getProfit(db, range),
     stock,
     dues: { ...receivableTotals(db), ...payableTotals(db) },
     stitching: { open: open.map((r) => ({ status: r.status, orders: r.n, value_paise: r.value })), overdue, advances_held_paise: advances },
@@ -254,6 +255,75 @@ export function gstSummaryCsv(db, range, now = new Date()) {
     ['Total', rs(g.purchases.taxable_paise), rs(g.purchases.gst_paise)], [],
     ['Output tax', rs(g.output_tax_paise)], ['Input tax', rs(g.input_tax_paise)],
     [g.net_payable_paise >= 0 ? 'Net GST payable (before eligibility checks)' : 'Input tax exceeds output tax by', rs(Math.abs(g.net_payable_paise))],
+  ];
+  return toCsv(rows);
+}
+
+
+// ---------- profit ----------
+// Gross profit on goods = what was sold (before GST) minus what those goods cost (before GST).
+// Cost is what the shop last paid for the item when it was sold, kept on the bill line, so a later supplier price does not rewrite old profit.
+// A return puts the cost back only when the goods go back on the shelf; a damaged return keeps the cost, which is the loss.
+// Stitching and embroidery have no material or tailor costs recorded, so they are shown as income, never as profit.
+// Goods with no cost recorded are left out of the profit and reported separately, so profit is never flattered by a missing cost.
+export function getProfit(db, { from, to }) {
+  const sold = db.prepare(`select bl.item_id, bl.qty, bl.taxable_paise as rev, bl.unit_cost_paise as snap, i.last_cost_paise as now_cost, p.name as pname
+      from bill_lines bl join bills b on b.id = bl.bill_id left join items i on i.id = bl.item_id left join products p on p.id = i.product_id
+      where b.status = 'active' and ${day('b.created_at')} between ? and ?`).all(from, to);
+  const back = db.prepare(`select cl.item_id, cl.qty, cl.taxable_paise as rev, cl.condition, bl.unit_cost_paise as snap, i.last_cost_paise as now_cost, p.name as pname
+      from credit_note_lines cl join credit_notes cn on cn.id = cl.credit_note_id join bill_lines bl on bl.id = cl.bill_line_id
+      left join items i on i.id = cl.item_id left join products p on p.id = i.product_id
+      where ${day('cn.created_at')} between ? and ?`).all(from, to);
+
+  const products = new Map();
+  let work = 0, unknownRevenue = 0, unknownUnits = 0, estimated = 0, writtenOff = 0;
+  const flagged = new Set();
+  const row = (name) => { if (!products.has(name)) products.set(name, { name, units: 0, revenue_paise: 0, cost_paise: 0, partly_uncosted: false }); return products.get(name); };
+  const unit = (r) => (r.snap ?? r.now_cost ?? 0); // a bill from before costs were kept uses today's cost, and is counted as an estimate
+  // A line whose cost was never recorded cannot show a real profit (it would look like 100%), so it is kept out of the profit figures and reported on its own.
+  for (const r of sold) {
+    if (r.item_id === null) { work += r.rev; continue; }
+    const name = r.pname ?? 'Removed item', c = unit(r);
+    if (c === 0) { unknownRevenue += r.rev; unknownUnits += r.qty; flagged.add(name); if (products.has(name)) products.get(name).partly_uncosted = true; continue; }
+    const x = row(name);
+    x.units += r.qty; x.revenue_paise += r.rev; x.cost_paise += r.qty * c;
+    if (r.snap === null) estimated++;
+  }
+  for (const r of back) {
+    if (r.item_id === null) { work -= r.rev; continue; }
+    const name = r.pname ?? 'Removed item', c = unit(r);
+    if (c === 0) { unknownRevenue -= r.rev; unknownUnits -= r.qty; continue; }
+    const x = row(name);
+    x.units -= r.qty; x.revenue_paise -= r.rev;
+    if (r.condition === 'resalable') x.cost_paise -= r.qty * c; else writtenOff += r.qty * c;
+  }
+  for (const name of flagged) if (products.has(name)) products.get(name).partly_uncosted = true;
+  const list = [...products.values()].filter((x) => x.units !== 0 || x.revenue_paise !== 0 || x.cost_paise !== 0)
+    .map((x) => ({ ...x, profit_paise: x.revenue_paise - x.cost_paise, margin_pct: x.revenue_paise > 0 ? Math.round(((x.revenue_paise - x.cost_paise) / x.revenue_paise) * 1000) / 10 : null }))
+    .sort((a, b) => b.profit_paise - a.profit_paise || a.name.localeCompare(b.name));
+  const revenue = list.reduce((a, x) => a + x.revenue_paise, 0), cost = list.reduce((a, x) => a + x.cost_paise, 0);
+  return {
+    goods: { units: list.reduce((a, x) => a + x.units, 0), revenue_paise: revenue, cost_paise: cost, profit_paise: revenue - cost,
+      margin_pct: revenue > 0 ? Math.round(((revenue - cost) / revenue) * 1000) / 10 : null },
+    work_income_paise: work,
+    written_off_paise: writtenOff,
+    by_product: list,
+    // Sales that could not be counted because no cost is recorded for the item. Enter a supplier bill and they count from the next sale.
+    attention: { revenue_without_cost_paise: unknownRevenue, units_without_cost: unknownUnits, products_without_cost: [...flagged].sort(), estimated_lines: estimated },
+  };
+}
+
+export function profitCsv(db, range, now = new Date()) {
+  const p = getProfit(db, range), shop = getSettings(db);
+  const rows = [
+    [shop.shop_name], [`Profit on goods ${range.from} to ${range.to}`],
+    ['Gross profit before rent, salaries, tailor and material costs, and other expenses. All amounts are before GST.'], [],
+    ['Product', 'Units sold (net of returns)', 'Sales before GST', 'Cost of goods', 'Gross profit', 'Margin %', 'Note'],
+    ...p.by_product.map((x) => [x.name, x.units, rs(x.revenue_paise), rs(x.cost_paise), rs(x.profit_paise), x.margin_pct ?? '', x.partly_uncosted ? 'Some sales not counted' : '']),
+    ['Total', p.goods.units, rs(p.goods.revenue_paise), rs(p.goods.cost_paise), rs(p.goods.profit_paise), p.goods.margin_pct ?? '', ''], [],
+    ['Stitching and embroidery income (no costs tracked)', rs(p.work_income_paise)],
+    ['Cost of damaged returns written off (already in the cost above)', rs(p.written_off_paise)],
+    ['Sales with no cost recorded (NOT counted in the profit above)', rs(p.attention.revenue_without_cost_paise)],
   ];
   return toCsv(rows);
 }

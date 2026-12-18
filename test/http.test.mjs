@@ -53,7 +53,7 @@ async function seeded(options) {
 test('every route is locked the way its table says, so a new route cannot be left open by accident', async () => {
   const s = await seeded();
   const concrete = (p) => p.replace(/\\\//g, '/').replace(/[\^$]/g, '').replace('(\\d+)', '1').replace('([\\w-]+)', 'abc')
-    .replace('(sales-register|purchase-register|gst-summary)', 'gst-summary').replace(/\\\./g, '.');
+    .replace('(sales-register|purchase-register|gst-summary|profit)', 'gst-summary').replace(/\\\./g, '.');
   const anon = s.browser();
   const counts = { public: 0, user: 0, admin: 0 };
   for (const r of s.server.routes) {
@@ -768,4 +768,23 @@ test('billers cannot bill work or order advances by hand-made request, and a bil
   // GST on work follows the shop's rate for a biller, whatever the request says; an admin may still choose
   const lo = (await order(s.biller, 'Blouse', 1000, { gst_rate: 0 })).data, hi = (await order(s.owner, 'Blouse', 1000, { gst_rate: 12 })).data;
   assert.equal(lo.lines[0].gst_rate, 5); assert.equal(hi.lines[0].gst_rate, 12);
+});
+
+test('profit: only the admin sees it (the figures show what the shop paid), in the report and as a download', async () => {
+  const s = await seeded();
+  s.db.prepare('update items set last_cost_paise = 120000 where id = ?').run(s.item.id);              // costs ₹1,200; sells for ₹2,000 incl. GST
+  assert.equal((await billOf(s, 1)).status, 201);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // bills carry the real clock
+  const q = `from=${today}&to=${today}`;
+  for (const path of [`/api/reports?${q}`, `/api/reports/profit.csv?${q}`]) {
+    assert.equal((await s.biller.get(path)).status, 403, `${path} must be admin only`);
+  }
+  const rep = (await s.owner.get(`/api/reports?${q}`)).data;
+  assert.equal(rep.profit.goods.cost_paise, 120000);
+  assert.ok(rep.profit.goods.profit_paise > 0 && rep.profit.goods.margin_pct > 30);
+  const csv = await s.owner.get(`/api/reports/profit.csv?${q}`);
+  assert.equal(csv.status, 200); assert.match(csv.data, /Silk saree/); assert.match(String(csv.headers.get('content-disposition')), /profit-/);
+  const log = (await s.owner.get('/api/audit')).data; assert.ok((log.rows ?? log).some((r) => /Downloaded profit/.test(r.detail)), 'the download is logged');
+  // a biller's own item and bill views never carry cost
+  assert.equal(JSON.stringify((await s.biller.get('/api/items')).data).includes('last_cost'), false);
 });

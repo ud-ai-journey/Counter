@@ -171,9 +171,9 @@ export function createBill(db, body, now = new Date(), actor) {
         now.toISOString().slice(0, 19).replace('T', ' ')).lastInsertRowid);
 
     for (const l of lines) {
-      db.prepare(`insert into bill_lines (bill_id, item_id, name, descr, hsn, gst_rate, qty, unit_paise, gross_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise)
-        values (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(billId, l.itemId, l.name, l.descr, l.hsn, l.rate, l.qty, l.unit, l.net, l.taxable, l.cgst, l.sgst, l.igst);
+      db.prepare(`insert into bill_lines (bill_id, item_id, name, descr, hsn, gst_rate, qty, unit_paise, gross_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, unit_cost_paise)
+        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(billId, l.itemId, l.name, l.descr, l.hsn, l.rate, l.qty, l.unit, l.net, l.taxable, l.cgst, l.sgst, l.igst, l.item ? l.item.last_cost_paise : null); // work has no stock cost
       if (l.item) {
         db.prepare('update items set qty = qty - ? where id = ?').run(l.qty, l.item.id);
         db.prepare('insert into stock_moves (item_id, delta, reason) values (?,?,?)').run(l.item.id, -l.qty, `Sold on ${invoiceNo}`);
