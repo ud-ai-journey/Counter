@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { openDb } from '../db.mjs';
 import { createServer } from '../server.mjs';
 import { listAudit } from '../auth.mjs';
+import * as authModule from '../auth.mjs';
+import * as tf from '../twofactor.mjs';
 
 const T0 = Date.UTC(2026, 11, 1, 6, 0, 0);
 
@@ -33,7 +35,7 @@ async function boot(options = {}) {
   };
   const close = () => { open.delete(close); return new Promise((r) => { server.close(r); server.closeAllConnections(); }); };
   open.add(close);
-  return { db, server, base, browser, tick: (ms) => { clock += ms; }, close };
+  return { db, server, base, browser, tick: (ms) => { clock += ms; }, now: () => clock, close };
 }
 
 // An owner, a biller, one product and one bill, each in their own browser.
@@ -428,5 +430,192 @@ test('the server labels files correctly: pictures, fonts and text', async () => 
   assert.equal(await type('/fonts/plus-jakarta-sans-latin.woff2'), 'font/woff2');
   assert.match(await type('/fonts/OFL-plus-jakarta-sans.txt'), /text\/plain/);
   assert.match(await type('/welcome'), /text\/html/);
+  await s.close();
+});
+
+
+// ---------- two-factor sign-in over HTTP ----------
+// The server's sign-in settings are shared by everything in this file, so each of these puts them back when it finishes.
+const SECRET = 'http-test-auth-secret-0123456789abcd', RECOVERY = 'http-test-recovery-key-0123456789abcdef';
+async function secure(t, options = {}) {
+  authModule.configureAuth({ authSecret: SECRET });
+  t.after(() => authModule.configureAuth({ authSecret: '' }));
+  return boot({ authSecret: SECRET, ...options });
+}
+const OWNER = { name: 'Owner', username: 'owner', password: 'correct horse' };
+const code = (s, b32) => tf.totpAt(tf.b32decode(b32), s.now());
+// An owner who has signed up and switched two-factor on. Returns their browser, the secret key and the recovery codes.
+async function enrolled(s, user = OWNER, password = OWNER.password, existing) {
+  const b = existing ?? s.browser();
+  if (!existing) assert.equal((await b.post('/api/auth/setup', user)).status, 201);
+  const start = (await b.post('/api/auth/2fa/start', { password })).data;
+  const done = await b.post('/api/auth/2fa/enable', { code: await code(s, start.secret) });
+  assert.equal(done.status, 200, JSON.stringify(done.data));
+  return { browser: b, secret: start.secret, codes: done.data.recovery_codes };
+}
+
+test('two-factor: an admin must set it up before anything else works, and the server enforces it, not just the page', async (t) => {
+  const s = await secure(t);
+  const owner = s.browser();
+  assert.equal((await owner.post('/api/auth/setup', OWNER)).status, 201);
+
+  // signed in, but not allowed to do anything yet
+  for (const p of ['/api/items', '/api/bills', '/api/settings', '/api/users', '/api/reports']) {
+    const r = await owner.get(p);
+    assert.equal(r.status, 403, p); assert.equal(r.data.code, 'needs_2fa', p);
+  }
+  assert.equal((await owner.post('/api/products', { name: 'X', variants: [{ price: 1 }] })).status, 403);
+  const me = (await owner.get('/api/auth/me')).data;
+  assert.deepEqual([me.user.twofa, me.two_factor.required, me.two_factor.enabled, me.two_factor.available], [false, true, false, true]);
+  assert.equal((await owner.get('/api/brand')).status, 200);                    // the open doors stay open
+
+  // set up
+  assert.equal((await owner.post('/api/auth/2fa/start', { password: 'not it' })).status, 400);
+  const start = (await owner.post('/api/auth/2fa/start', { password: OWNER.password })).data;
+  assert.match(start.uri, /^otpauth:\/\/totp\//);
+  assert.equal((await owner.post('/api/auth/2fa/enable', { code: '000000' })).status, 400);
+  assert.equal((await owner.get('/api/items')).status, 403);                    // a wrong code does not open the door
+  const done = await owner.post('/api/auth/2fa/enable', { code: await code(s, start.secret) });
+  assert.equal(done.status, 200); assert.equal(done.data.recovery_codes.length, 10);
+  assert.equal((await owner.get('/api/items')).status, 200);                    // now everything works
+  assert.equal((await owner.get('/api/auth/me')).data.two_factor.enabled, true);
+  await s.close();
+});
+
+test('two-factor: billers are not asked under the default rule, and are the moment the owner says everyone', async (t) => {
+  const s = await secure(t);
+  const { browser: owner } = await enrolled(s);
+  assert.equal((await owner.post('/api/users', { name: 'Priya', username: 'priya', password: 'blouse-2026', role: 'biller' })).status, 201);
+  const priya = s.browser();
+  assert.equal((await priya.post('/api/auth/login', { username: 'priya', password: 'blouse-2026' })).status, 200);
+  assert.equal((await priya.get('/api/items')).status, 200);                    // not asked
+
+  assert.equal((await owner.put('/api/settings', { require_2fa: 'nobody' })).status, 400);     // the rule can only be tightened, never switched off
+  assert.equal((await priya.put('/api/settings', { require_2fa: 'everyone' })).status, 403);   // and only an admin can change it
+  assert.equal((await owner.put('/api/settings', { require_2fa: 'everyone' })).status, 200);
+  const gated = await priya.get('/api/items');                                  // the same open session is stopped at once
+  assert.equal(gated.status, 403); assert.equal(gated.data.code, 'needs_2fa');
+  await enrolled(s, null, 'blouse-2026', priya);
+  assert.equal((await priya.get('/api/items')).status, 200);
+  await s.close();
+});
+
+test('two-factor: signing in needs the code, a used code is dead, a recovery code works once, and guessing is stopped', async (t) => {
+  const s = await secure(t);
+  const { secret, codes } = await enrolled(s);
+  s.tick(31_000);
+  const fresh = s.browser();
+
+  const noCode = await fresh.post('/api/auth/login', OWNER);
+  assert.equal(noCode.status, 401); assert.equal(noCode.data.code, 'code_required');
+  assert.equal(noCode.headers.get('set-cookie'), null);                         // no cookie, no session, until the code is proven
+  assert.equal((await fresh.get('/api/items')).status, 401);
+  const wrong = await fresh.post('/api/auth/login', { ...OWNER, code: '000000' });
+  assert.equal(wrong.status, 401); assert.equal(wrong.data.code, 'bad_code');
+
+  const good = await code(s, secret);
+  const ok = await fresh.post('/api/auth/login', { ...OWNER, code: good });
+  assert.equal(ok.status, 200); assert.match(ok.headers.get('set-cookie'), /tillo_sid=/);
+  assert.equal((await fresh.get('/api/items')).status, 200);
+  assert.equal((await s.browser().post('/api/auth/login', { ...OWNER, code: good })).data.code, 'bad_code'); // the same code, seconds later, from anywhere
+
+  const viaRecovery = await s.browser().post('/api/auth/login', { ...OWNER, code: codes[0].toLowerCase() });
+  assert.equal(viaRecovery.status, 200); assert.equal(viaRecovery.data.recovery_left, 9);
+  assert.equal((await s.browser().post('/api/auth/login', { ...OWNER, code: codes[0] })).data.code, 'bad_code'); // used
+
+  // someone with the password tries six-digit codes: five wrong ones lock the account for five minutes
+  const thief = s.browser();
+  let last;
+  for (let i = 0; i < 5; i++) last = await thief.post('/api/auth/login', { ...OWNER, code: String(111111 + i) });
+  last = await thief.post('/api/auth/login', { ...OWNER, code: await code(s, secret) });
+  assert.equal(last.status, 429); assert.match(last.data.error, /Try again in 5 minutes/);
+  await s.close();
+});
+
+test('two-factor: its routes need a signed-in person, JSON from this site, and an admin to clear someone else\'s', async (t) => {
+  const s = await secure(t);
+  const { browser: owner } = await enrolled(s);
+  assert.equal((await owner.post('/api/users', { name: 'Priya', username: 'priya', password: 'blouse-2026', role: 'biller' })).status, 201);
+  const anon = s.browser();
+  for (const p of ['start', 'enable', 'disable', 'recovery-codes']) assert.equal((await anon.post(`/api/auth/2fa/${p}`, {})).status, 401, p);
+  assert.equal((await owner.post('/api/auth/2fa/start', { password: OWNER.password }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await owner.call('POST', '/api/auth/2fa/start', undefined, { 'content-type': 'text/plain' })).status, 415);
+  assert.equal((await owner.post('/api/auth/2fa/nonsense', {})).status, 404);
+
+  // clearing someone else's: admin only; it signs them out
+  const priya = s.browser();
+  await priya.post('/api/auth/login', { username: 'priya', password: 'blouse-2026' });
+  const { codes } = await enrolled(s, null, 'blouse-2026', priya);
+  const id = (await owner.get('/api/users')).data.find((u) => u.username === 'priya').id;
+  assert.equal((await priya.post(`/api/users/${id}/2fa/reset`, {})).status, 403);
+  assert.equal((await owner.post(`/api/users/${id}/2fa/reset`, {})).status, 200);
+  assert.equal((await priya.get('/api/items')).status, 401);                    // signed out
+  const again = await s.browser().post('/api/auth/login', { username: 'priya', password: 'blouse-2026' });
+  assert.equal(again.status, 200);                                              // no code asked any more
+  assert.equal((await s.browser().post('/api/auth/login', { username: 'priya', password: 'blouse-2026', code: codes[0] })).status, 200); // and a leftover code is just ignored
+  assert.equal((await owner.get('/api/users')).data.find((u) => u.username === 'priya').totp_enabled, 0);
+  await s.close();
+});
+
+test('two-factor: the people list says who has it on, and backups never hold a secret or a recovery code', async (t) => {
+  const s = await secure(t);
+  const { browser: owner, secret, codes } = await enrolled(s);
+  const users = (await owner.get('/api/users')).data;
+  assert.equal(users[0].totp_enabled, 1);
+  const backup = (await owner.get('/api/backup.json')).data;
+  const text = JSON.stringify(backup);
+  for (const bad of [secret, 'totp_secret', 'totp_pending', 'pw_hash', 'code_hash', 'v1.', ...codes.map((c) => c.replace('-', ''))]) assert.ok(!text.includes(bad), `backup holds ${bad}`);
+  await s.close();
+});
+
+test('operator recovery does not exist unless a key is set, resists guessing, and when used forces a new password', async (t) => {
+  // no key set: the door is not there
+  const none = await secure(t);
+  assert.equal((await none.browser().post('/api/auth/recover', { key: 'x'.repeat(30), username: 'owner', new_password: 'a-new-password-1' })).status, 404);
+  await none.close();
+
+  const s = await secure(t, { recoveryKey: RECOVERY });
+  const { browser: oldSession } = await enrolled(s);
+  const attacker = s.browser();
+  const body = (key) => ({ key, username: 'owner', new_password: 'attackers-choice-1' });
+  assert.equal((await attacker.post('/api/auth/recover', body('wrong'))).status, 403);
+  assert.equal((await attacker.post('/api/auth/recover', body(RECOVERY.slice(0, -1) + 'X'))).status, 403);
+  assert.equal((await oldSession.get('/api/items')).status, 200);               // nothing changed
+  for (let i = 0; i < 3; i++) await attacker.post('/api/auth/recover', body('guess' + i));
+  const blocked = await attacker.post('/api/auth/recover', body(RECOVERY));      // five wrong in ten minutes: even the right key waits
+  assert.equal(blocked.status, 429);
+  assert.equal((await oldSession.get('/api/items')).status, 200);
+  assert.ok(listAudit(s.db).filter((l) => l.action === 'recovery_failed').length >= 5);
+  s.tick(11 * 60_000);
+
+  // the operator, with the key
+  const done = await attacker.post('/api/auth/recover', { key: RECOVERY, username: 'owner', new_password: 'a-new-password-1' });
+  assert.equal(done.status, 200);
+  assert.equal((await oldSession.get('/api/items')).status, 401);               // everyone signed in as them is signed out
+  const owner = s.browser();
+  assert.equal((await owner.post('/api/auth/login', { username: 'owner', password: 'correct horse' })).status, 401);   // the old password is gone
+  const login = await owner.post('/api/auth/login', { username: 'owner', password: 'a-new-password-1' });
+  assert.equal(login.status, 200);                                              // no code asked: two-factor was cleared
+  assert.equal(login.data.user.must_change_password, true);
+  const stuck = await owner.get('/api/items');
+  assert.equal(stuck.status, 403); assert.equal(stuck.data.code, 'must_change_password');
+  assert.equal((await owner.post('/api/auth/password', { current: 'a-new-password-1', next: 'weak' })).status, 400);
+  assert.equal((await owner.post('/api/auth/password', { current: 'a-new-password-1', next: 'my-own-choice-77' })).status, 200);
+  const next = await owner.get('/api/items');
+  assert.equal(next.status, 403); assert.equal(next.data.code, 'needs_2fa');     // and as an admin they set two-factor up again
+  assert.ok(listAudit(s.db).some((l) => l.action === 'recovery_used'));
+  await s.close();
+});
+
+test('without an AUTH_SECRET nothing is required and nobody is locked out, and the page is told it is unavailable', async (t) => {
+  authModule.configureAuth({ authSecret: '' });
+  const s = await boot();
+  const owner = s.browser();
+  assert.equal((await owner.post('/api/auth/setup', OWNER)).status, 201);
+  assert.equal((await owner.get('/api/items')).status, 200);                    // not gated
+  const me = (await owner.get('/api/auth/me')).data;
+  assert.deepEqual([me.two_factor.available, me.two_factor.required], [false, false]);
+  const start = await owner.post('/api/auth/2fa/start', { password: OWNER.password });
+  assert.equal(start.status, 400); assert.match(start.data.error, /not switched on/);
   await s.close();
 });

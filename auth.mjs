@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { tx } from './dbcore.mjs';
 import { Bad } from './billing.mjs';
+import * as tf from './twofactor.mjs';
 
 // Two roles. An admin (the owner, or one trusted manager) can do everything. A biller can bill, look things up,
 // take customer payments, handle orders and returns inside the return window, and nothing that touches
@@ -14,19 +15,29 @@ export class Denied extends Error {
 const DAY = 24 * 60 * 60 * 1000;
 export const SESSION_MS = 30 * DAY;        // sliding: every day of use extends it
 export const LOCK_AFTER = 5;               // wrong passwords in a row
-export const LOCK_MS = 5 * 60 * 1000;
+export const LOCK_MS = 5 * 60 * 1000;     // the first lock; each lock in a row after it lasts twice as long...
+export const LOCK_MAX_MS = 6 * 60 * 60 * 1000; // ...up to this
 // Password hashing cost. It is stored inside each hash, so it can be raised later: a password is re-hashed at the
 // strength currently set the next time that person signs in. (On Cloudflare's free plan a request may use 10 ms of CPU;
 // a paid plan allows far more, and then this can be raised to the 600,000 that OWASP recommends.)
 let ITERATIONS = 100_000;
-export function configureAuth({ iterations } = {}) {
+// AUTH_SECRET encrypts each person's authenticator secret before it is stored. Without it, two-factor sign-in is not offered.
+let AUTH_SECRET = '';
+export function configureAuth({ iterations, authSecret } = {}) {
   if (iterations !== undefined && iterations !== '') {
     const n = Number(iterations);
     if (!Number.isInteger(n) || n < 10_000 || n > 2_000_000) throw new Error('PBKDF2_ITERATIONS must be a whole number from 10000 to 2000000');
     ITERATIONS = n;
   }
+  if (authSecret !== undefined) {
+    const k = String(authSecret ?? '');
+    if (k && k.length < 24) throw new Error('AUTH_SECRET must be at least 24 characters');
+    AUTH_SECRET = k;
+  }
   return ITERATIONS;
 }
+export const twoFactorAvailable = () => AUTH_SECRET.length >= 24;
+export const safeEqual = (a, b) => tf.sameBytes(enc.encode(String(a ?? '')), enc.encode(String(b ?? '')));
 export const hashStrength = (stored) => Number(String(stored).split('$')[1]) || 0;
 
 // ---- crypto (passwords use WebCrypto, which Node and Cloudflare Workers both have)
@@ -74,7 +85,7 @@ const cleanName = (n) => {
 };
 const cleanRole = (r) => { if (!ROLES.includes(r)) throw new Bad('Role must be admin or biller'); return r; };
 
-const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role });
+const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, twofa: !!u.totp_enabled, must_change_password: !!u.pw_must_change });
 const nowMs = (now) => (now instanceof Date ? now.getTime() : Number(now ?? Date.now()));
 
 // ---- activity log
@@ -105,7 +116,47 @@ export async function setupAdmin(db, body, now = Date.now()) {
 }
 
 // ---- sign in and out
-export async function login(db, { username, password }, now = Date.now()) {
+const lockFor = (strikes) => Math.min(LOCK_MS * 2 ** (strikes - 1), LOCK_MAX_MS);
+const lockText = (ms) => { const m = Math.ceil(ms / 60000); return m >= 120 ? `${Math.ceil(m / 60)} hours` : `${m} minute${m === 1 ? '' : 's'}`; };
+
+// One more wrong password or wrong code. Five in a row lock the account, and each lock in a row lasts twice as long as the one
+// before (5 minutes, 10, 20 ... up to 6 hours): a thief who has a password still cannot guess six-digit codes quickly.
+function recordFailure(db, u, t, why) {
+  const failed = u.failed + 1;
+  if (failed >= LOCK_AFTER) {
+    const strikes = u.strikes + 1, ms = lockFor(strikes);
+    db.prepare('update users set failed = 0, strikes = ?, locked_until = ? where id = ?').run(strikes, t + ms, u.id);
+    audit(db, u, 'login_locked', `Locked for ${lockText(ms)} after ${LOCK_AFTER} wrong tries (${why})`, t);
+  } else {
+    db.prepare('update users set failed = ? where id = ?').run(failed, u.id);
+    audit(db, u, 'login_failed', why, t);
+  }
+}
+const recoveryHash = (userId, code) => sha256Sync(`recovery:${userId}:${code}`);
+const recoveryLeft = (db, userId) => db.prepare('select count(*) as n from recovery_codes where user_id = ? and used_at is null').get(userId).n;
+
+// A six-digit authenticator code, or one of the one-time recovery codes. Returns 'totp', 'recovery' or false.
+async function checkSecondFactor(db, u, supplied, t) {
+  const digits = String(supplied).replace(/\s/g, '');
+  if (/^\d{6}$/.test(digits)) {
+    let secret;
+    try { secret = tf.b32decode(await tf.unseal(AUTH_SECRET, u.totp_secret)); }
+    catch { audit(db, u, 'two_factor_error', 'The stored authenticator secret could not be read (is AUTH_SECRET the same as before?)', t); return false; }
+    const step = await tf.verifyTotp(secret, digits, t, u.totp_last_step);
+    if (step === null) return false;
+    db.prepare('update users set totp_last_step = ? where id = ?').run(step, u.id);
+    return 'totp';
+  }
+  const rc = tf.normalizeRecovery(supplied);
+  if (!rc) return false;
+  const row = db.prepare('select id from recovery_codes where user_id = ? and code_hash = ? and used_at is null').get(u.id, recoveryHash(u.id, rc));
+  if (!row) return false;
+  db.prepare('update recovery_codes set used_at = ? where id = ?').run(t, row.id);
+  audit(db, u, 'recovery_code_used', `${recoveryLeft(db, u.id)} recovery codes left`, t);
+  return 'recovery';
+}
+
+export async function login(db, { username, password, code }, now = Date.now()) {
   const t = nowMs(now);
   const u = db.prepare('select * from users where username = ?').get(String(username ?? '').trim().toLowerCase());
   const wrong = new Denied('Wrong username or password', 401, 'bad_login');
@@ -114,32 +165,29 @@ export async function login(db, { username, password }, now = Date.now()) {
     audit(db, null, 'login_failed', `Unknown or inactive username "${String(username ?? '').slice(0, 40)}"`, t);
     throw wrong;
   }
-  if (u.locked_until > t) {
-    const mins = Math.ceil((u.locked_until - t) / 60000);
-    throw new Denied(`Too many wrong attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, 429, 'locked');
+  if (u.locked_until > t) throw new Denied(`Too many wrong attempts. Try again in ${lockText(u.locked_until - t)}.`, 429, 'locked');
+  if (!(await verifyPassword(String(password ?? ''), u.pw_hash))) { recordFailure(db, u, t, 'Wrong password'); throw wrong; }
+
+  // the password was right; if two-factor is on, the second proof is needed too
+  let used = 'password';
+  if (u.totp_enabled) {
+    const supplied = String(code ?? '').trim();
+    if (!supplied) throw new Denied('Enter the 6-digit code from your authenticator app', 401, 'code_required');
+    used = await checkSecondFactor(db, u, supplied, t);
+    if (!used) { recordFailure(db, u, t, 'Wrong code'); throw new Denied('That code is not right', 401, 'bad_code'); }
   }
-  if (!(await verifyPassword(String(password ?? ''), u.pw_hash))) {
-    const failed = u.failed + 1;
-    if (failed >= LOCK_AFTER) {
-      db.prepare('update users set failed = 0, locked_until = ? where id = ?').run(t + LOCK_MS, u.id);
-      audit(db, u, 'login_locked', `Locked for ${LOCK_MS / 60000} minutes after ${LOCK_AFTER} wrong passwords`, t);
-    } else {
-      db.prepare('update users set failed = ? where id = ?').run(failed, u.id);
-      audit(db, u, 'login_failed', 'Wrong password', t);
-    }
-    throw wrong;
-  }
+
   const token = b64(random(32));
   if (hashStrength(u.pw_hash) < ITERATIONS) { // the setting was raised since this password was saved: upgrade it now, while we have the password
     db.prepare('update users set pw_hash = ? where id = ?').run(await hashPassword(String(password)), u.id);
   }
   tx(db, () => {
-    db.prepare('update users set failed = 0, locked_until = 0, last_login_at = ? where id = ?').run(t, u.id);
+    db.prepare('update users set failed = 0, strikes = 0, locked_until = 0, last_login_at = ? where id = ?').run(t, u.id);
     db.prepare('insert into sessions (token_hash, user_id, created_at, last_seen, expires_at) values (?,?,?,?,?)').run(sha256Sync(token), u.id, t, t, t + SESSION_MS);
     db.prepare('delete from sessions where expires_at < ?').run(t); // tidy up old ones
-    audit(db, u, 'login', '', t);
+    audit(db, u, 'login', used === 'recovery' ? 'with a recovery code' : '', t);
   });
-  return { token, user: publicUser(u) };
+  return { token, user: publicUser(u), used, recovery_left: used === 'recovery' ? recoveryLeft(db, u.id) : undefined };
 }
 
 // Sessions are looked up by the hash of their token.
@@ -149,7 +197,7 @@ export function authenticate(db, token, now = Date.now()) {
   if (!token) return null;
   const t = nowMs(now);
   const h = sha256Sync(token);
-  const row = db.prepare(`select s.last_seen, u.id, u.username, u.name, u.role from sessions s join users u on u.id = s.user_id
+  const row = db.prepare(`select s.last_seen, u.id, u.username, u.name, u.role, u.totp_enabled, u.pw_must_change from sessions s join users u on u.id = s.user_id
     where s.token_hash = ? and s.expires_at > ? and u.active = 1`).get(h, t);
   if (!row) return null;
   if (t - row.last_seen > 60 * 60 * 1000) db.prepare('update sessions set last_seen = ?, expires_at = ? where token_hash = ?').run(t, t + SESSION_MS, h);
@@ -163,7 +211,7 @@ export function logout(db, token, user, now = Date.now()) {
 
 // ---- managing people (admin)
 export function listUsers(db) {
-  return db.prepare('select id, username, name, role, active, last_login_at, created_at from users order by active desc, lower(name)').all();
+  return db.prepare('select id, username, name, role, active, last_login_at, created_at, totp_enabled from users order by active desc, lower(name)').all();
 }
 const adminCount = (db) => db.prepare("select count(*) as n from users where role = 'admin' and active = 1").get().n;
 
@@ -199,7 +247,7 @@ export async function resetPassword(db, id, newPassword, actor, now = Date.now()
   if (!u) throw new Bad('No such user');
   const pw_hash = await hashPassword(checkPassword(newPassword, u.username));
   tx(db, () => {
-    db.prepare('update users set pw_hash = ?, failed = 0, locked_until = 0 where id = ?').run(pw_hash, id);
+    db.prepare('update users set pw_hash = ?, failed = 0, strikes = 0, locked_until = 0 where id = ?').run(pw_hash, id);
     db.prepare('delete from sessions where user_id = ?').run(id); // everyone signed in as them is signed out
     audit(db, actor, 'password_reset', u.username, now);
   });
@@ -211,9 +259,124 @@ export async function changeOwnPassword(db, user, { current, next }, keepToken, 
   if (!(await verifyPassword(String(current ?? ''), u.pw_hash))) throw new Bad('Your current password is not right');
   const pw_hash = await hashPassword(checkPassword(next, u.username));
   tx(db, () => {
-    db.prepare('update users set pw_hash = ? where id = ?').run(pw_hash, u.id);
+    db.prepare('update users set pw_hash = ?, pw_must_change = 0 where id = ?').run(pw_hash, u.id);
     db.prepare('delete from sessions where user_id = ? and token_hash <> ?').run(u.id, sha256Sync(keepToken ?? '')); // other phones are signed out
     audit(db, user, 'password_changed', '', now);
   });
   return { ok: true };
+}
+
+// ---- two-factor sign-in: who must use it, and switching it on and off
+export const policyOf = (db) => db.prepare("select value from settings where key = 'require_2fa'").get()?.value ?? 'admins';
+// True when this person must have two-factor on. Never true if the server cannot offer it (no AUTH_SECRET), so nobody is locked out by a missing setting.
+export const requiresTwoFactor = (db, user) => twoFactorAvailable() && (policyOf(db) === 'everyone' || (policyOf(db) === 'admins' && user.role === 'admin'));
+
+export function twoFactorStatus(db, user) {
+  const row = db.prepare('select totp_enabled from users where id = ?').get(user.id);
+  return { available: twoFactorAvailable(), enabled: !!row?.totp_enabled, required: requiresTwoFactor(db, user), policy: policyOf(db), recovery_left: row?.totp_enabled ? recoveryLeft(db, user.id) : 0 };
+}
+
+// Re-asks for the password before anything that changes a person's security. A wrong password counts towards the lock like at sign-in.
+async function confirmPassword(db, u, password, t) {
+  if (u.locked_until > t) throw new Denied(`Too many wrong attempts. Try again in ${lockText(u.locked_until - t)}.`, 429, 'locked');
+  if (!(await verifyPassword(String(password ?? ''), u.pw_hash))) { recordFailure(db, u, t, 'Wrong password (security check)'); throw new Bad('Your password is not right'); }
+}
+const needAvailable = () => { if (!twoFactorAvailable()) throw new Bad('Two-factor sign-in is not switched on for this server (it has no AUTH_SECRET)'); };
+
+// Step 1: make a secret and hand it over as a key and a QR link. Nothing is switched on until a code from the app is confirmed.
+export async function startTwoFactor(db, user, { password }, issuer, now = Date.now()) {
+  needAvailable();
+  const t = nowMs(now), u = db.prepare('select * from users where id = ?').get(user.id);
+  await confirmPassword(db, u, password, t);
+  if (u.totp_enabled) throw new Bad('Two-factor sign-in is already on');
+  const secretB32 = tf.b32encode(tf.newSecret());
+  db.prepare('update users set totp_pending = ? where id = ?').run(await tf.seal(AUTH_SECRET, secretB32), u.id);
+  return { secret: secretB32, uri: tf.otpauthUri({ secretB32, account: u.username, issuer: issuer || 'Tillo' }) };
+}
+
+// Step 2: the person types the first code their app shows. Only then is it on, and the recovery codes are made (shown this once).
+export async function enableTwoFactor(db, user, { code }, now = Date.now()) {
+  needAvailable();
+  const t = nowMs(now), u = db.prepare('select * from users where id = ?').get(user.id);
+  if (u.locked_until > t) throw new Denied(`Too many wrong attempts. Try again in ${lockText(u.locked_until - t)}.`, 429, 'locked');
+  if (!u.totp_pending) throw new Bad('Start the set-up first');
+  const secret = tf.b32decode(await tf.unseal(AUTH_SECRET, u.totp_pending));
+  const step = await tf.verifyTotp(secret, code, t, 0);
+  if (step === null) { recordFailure(db, u, t, 'Wrong code while setting up two-factor'); throw new Bad('That code is not right. Check the time on your phone and try the next code.'); }
+  const codes = tf.newRecoveryCodes(10);
+  tx(db, () => {
+    db.prepare('update users set totp_secret = totp_pending, totp_pending = null, totp_enabled = 1, totp_last_step = ? where id = ?').run(step, u.id);
+    db.prepare('delete from recovery_codes where user_id = ?').run(u.id);
+    for (const c of codes) db.prepare('insert into recovery_codes (user_id, code_hash) values (?,?)').run(u.id, recoveryHash(u.id, tf.normalizeRecovery(c)));
+    audit(db, user, 'two_factor_on', '', t);
+  });
+  return { recovery_codes: codes };
+}
+
+// Needs the password and a current code from the app (a recovery code does not count here).
+async function confirmStrong(db, u, { password, code }, t) {
+  await confirmPassword(db, u, password, t);
+  const digits = String(code ?? '').replace(/\s/g, '');
+  const secret = tf.b32decode(await tf.unseal(AUTH_SECRET, u.totp_secret));
+  const step = /^\d{6}$/.test(digits) ? await tf.verifyTotp(secret, digits, t, u.totp_last_step) : null;
+  if (step === null) { recordFailure(db, u, t, 'Wrong code (security check)'); throw new Bad('That code is not right'); }
+  db.prepare('update users set totp_last_step = ? where id = ?').run(step, u.id);
+}
+
+export async function newRecoveryCodesFor(db, user, body, now = Date.now()) {
+  needAvailable();
+  const t = nowMs(now), u = db.prepare('select * from users where id = ?').get(user.id);
+  if (!u.totp_enabled) throw new Bad('Two-factor sign-in is not on');
+  await confirmStrong(db, u, body, t);
+  const codes = tf.newRecoveryCodes(10);
+  tx(db, () => {
+    db.prepare('delete from recovery_codes where user_id = ?').run(u.id);
+    for (const c of codes) db.prepare('insert into recovery_codes (user_id, code_hash) values (?,?)').run(u.id, recoveryHash(u.id, tf.normalizeRecovery(c)));
+    audit(db, user, 'recovery_codes_renewed', 'the old codes no longer work', t);
+  });
+  return { recovery_codes: codes };
+}
+
+export async function disableTwoFactor(db, user, body, now = Date.now()) {
+  needAvailable();
+  const t = nowMs(now), u = db.prepare('select * from users where id = ?').get(user.id);
+  if (!u.totp_enabled) throw new Bad('Two-factor sign-in is not on');
+  if (requiresTwoFactor(db, user)) throw new Bad('Your shop requires two-factor sign-in for your role, so it cannot be switched off');
+  await confirmStrong(db, u, body, t);
+  tx(db, () => {
+    db.prepare('update users set totp_secret = null, totp_pending = null, totp_enabled = 0, totp_last_step = 0 where id = ?').run(u.id);
+    db.prepare('delete from recovery_codes where user_id = ?').run(u.id);
+    audit(db, user, 'two_factor_off', '', t);
+  });
+  return { ok: true };
+}
+
+// An admin clears someone else's two-factor (a lost phone): they are signed out everywhere and set it up again at their next sign-in.
+export function resetTwoFactor(db, id, actor, now = Date.now()) {
+  const u = db.prepare('select * from users where id = ?').get(id);
+  if (!u) throw new Bad('No such user');
+  if (u.id === actor.id) throw new Bad('You cannot reset your own two-factor here. Use the Security card under More.');
+  tx(db, () => {
+    db.prepare('update users set totp_secret = null, totp_pending = null, totp_enabled = 0, totp_last_step = 0 where id = ?').run(id);
+    db.prepare('delete from recovery_codes where user_id = ?').run(id);
+    db.prepare('delete from sessions where user_id = ?').run(id);
+    audit(db, actor, 'two_factor_reset', u.username, now);
+  });
+  return { ok: true };
+}
+
+// The way back in when the only admin has lost both their password and their phone. It exists only when the person running the
+// server has set a RECOVERY_KEY, and the caller (app.mjs) checks that key. It clears that account's password, two-factor and sessions,
+// and makes them choose a new password at once. Every use is written to the activity log.
+export async function recoverAccount(db, { username, newPassword }, now = Date.now()) {
+  const u = db.prepare('select * from users where username = ?').get(String(username ?? '').trim().toLowerCase());
+  if (!u) throw new Bad('No such user');
+  const pw_hash = await hashPassword(checkPassword(newPassword, u.username));
+  tx(db, () => {
+    db.prepare('update users set pw_hash = ?, failed = 0, strikes = 0, locked_until = 0, totp_secret = null, totp_pending = null, totp_enabled = 0, totp_last_step = 0, pw_must_change = 1 where id = ?').run(pw_hash, u.id);
+    db.prepare('delete from sessions where user_id = ?').run(u.id);
+    db.prepare('delete from recovery_codes where user_id = ?').run(u.id);
+    audit(db, null, 'recovery_used', `Operator recovery for ${u.username}`, now);
+  });
+  return { ok: true, username: u.username };
 }

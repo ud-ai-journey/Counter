@@ -86,7 +86,11 @@ The home-screen name and colour follow the shop (`/manifest.webmanifest`).
 ## Security notes
 
 - Passwords: PBKDF2-SHA256 with a random salt per password; minimum 8 characters; five wrong tries lock that account for
-  five minutes; 30 sign-in attempts per ten minutes per device address.
+  five minutes, and each repeat lock doubles (up to 6 hours); 30 sign-in attempts per ten minutes per device address.
+- Two-factor (free, authenticator app, RFC 6238): admins must set it up by default (More → Security lets an owner require
+  it of everyone, never switch it off). The server enforces it, not just the screen. A code can be used once. Secrets are
+  AES-256-GCM encrypted with `AUTH_SECRET` (locally `data/auth.key`, created automatically). 10 recovery codes are stored
+  only as hashes. Backups never contain secrets. Lost phone: another admin resets it, or the operator uses `RECOVERY_KEY`.
 - Sessions: a random token in an HttpOnly, SameSite cookie; only a hash of the token is stored; 30 days of use, extended
   each day; switching someone off, or changing their password, signs them out everywhere.
 - Writes must be JSON from the same site (blocks other websites acting as a signed-in user).

@@ -36,7 +36,7 @@ export const SCHEMA = `
     insert or ignore into settings values ('shop_name', 'My Boutique'), ('gstin', ''), ('state', ''),
       ('address', ''), ('phone', ''), ('invoice_prefix', 'INV'),
       ('service_hsn', '9988'), ('service_gst_rate', '5'), ('next_order', '1'), ('return_days', '7'),
-      ('theme', 'tillo'), ('brand_color', ''), ('tagline', '');
+      ('theme', 'tillo'), ('brand_color', ''), ('tagline', ''), ('require_2fa', 'admins');
 
     create table if not exists customers (
       id integer primary key,
@@ -235,6 +235,14 @@ export const SCHEMA = `
       last_login_at integer,
       created_at integer not null
     );
+    -- One-time recovery codes for a lost phone. Only a hash of each code is stored; a used code is stamped, never deleted.
+    create table if not exists recovery_codes (
+      id integer primary key,
+      user_id integer not null references users(id) on delete cascade,
+      code_hash text not null,
+      used_at integer
+    );
+    create index if not exists recovery_lookup on recovery_codes (user_id, code_hash);
     -- Only a hash of the session token is stored, so a copy of the database cannot be used to sign in.
     create table if not exists sessions (
       token_hash text primary key,
@@ -263,6 +271,13 @@ export function migrate(db) {
     if (!db.prepare(`pragma table_info(${table})`).all().some((c) => c.name === col)) db.exec(`alter table ${table} add column ${col} ${def}`);
   };
   for (const t of ['bills', 'credit_notes', 'orders', 'purchases']) addColumn(t, 'created_by', 'integer references users(id)');
+  // Two-factor sign-in and the longer lockouts. The secret is stored encrypted, never as plain text.
+  addColumn('users', 'strikes', 'integer not null default 0');            // how many lockouts in a row: each one lasts longer
+  addColumn('users', 'totp_secret', 'text');                              // encrypted authenticator secret, once switched on
+  addColumn('users', 'totp_pending', 'text');                             // encrypted secret during set-up, until the first code is confirmed
+  addColumn('users', 'totp_enabled', 'integer not null default 0');
+  addColumn('users', 'totp_last_step', 'integer not null default 0');     // newest 30-second step already used, so a code cannot be used twice
+  addColumn('users', 'pw_must_change', 'integer not null default 0');     // set after an operator recovery: choose a new password first
 }
 
 const depth = new WeakMap();
@@ -296,9 +311,9 @@ export function dumpAll(db) {
   const tables = db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all().map((t) => t.name);
   const out = {};
   for (const t of tables) {
-    if (t === 'sessions') continue; // sign-in tokens never leave the database
+    if (t === 'sessions' || t === 'recovery_codes') continue; // sign-in tokens and recovery code hashes never leave the database
     out[t] = db.prepare(`select * from ${t}`).all().map((r) => ({ ...r }));
-    if (t === 'users') out[t] = out[t].map(({ pw_hash, ...u }) => u); // and neither do password hashes
+    if (t === 'users') out[t] = out[t].map(({ pw_hash, totp_secret, totp_pending, ...u }) => u); // and neither do password hashes or authenticator secrets
   }
   return out;
 }

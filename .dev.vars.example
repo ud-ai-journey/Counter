@@ -1,3 +1,7 @@
 # Copy to .dev.vars for `npm run dev:cloudflare` (local Cloudflare runtime over plain http).
 COOKIE_SECURE=0
 SETUP_CODE=
+# Two-factor sign-in (free): any 32+ random characters. Without it, two-factor is off.
+AUTH_SECRET=
+# Optional: 24+ characters, lets the operator recover a locked-out admin (see DEPLOY.md).
+RECOVERY_KEY=

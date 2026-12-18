@@ -113,7 +113,11 @@
   #auth .top .name { position:relative; font-family:var(--display); font-size:32px; font-weight:800; letter-spacing:-.5px; }
   #auth .top .tagline { position:relative; opacity:.88; margin-top:4px; }
   #auth form { position:relative; width:calc(100% - 32px); max-width:420px; margin:-28px auto 20px; padding:6px 20px 24px; background:var(--card); border:1px solid var(--line); border-radius:22px; box-shadow:0 18px 36px -18px rgba(0,30,28,.35); }
+  #auth .gatebox { position:relative; width:calc(100% - 32px); max-width:420px; margin:-28px auto 20px; padding:6px 20px 24px; background:var(--card); border:1px solid var(--line); border-radius:22px; box-shadow:0 18px 36px -18px rgba(0,30,28,.35); }
   #auth.setup form { margin-top:12px; }
+  .qrbox { background:#fff; padding:12px; border-radius:16px; border:1px solid var(--line); width:min(230px, 70%); margin:14px auto 10px; } .qrbox svg { width:100%; height:auto; display:block; }
+  .key { font:600 16px/1.5 ui-monospace, Menlo, monospace; letter-spacing:.06em; text-align:center; background:var(--soft); padding:10px; border-radius:12px; user-select:all; word-break:break-all; }
+  .codes { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0; } .codes code { background:var(--soft); border-radius:10px; padding:9px 4px; text-align:center; font:700 14px ui-monospace, Menlo, monospace; letter-spacing:.04em; user-select:all; }
   #auth .powered { margin-top:auto; padding:12px 24px calc(22px + env(safe-area-inset-bottom)); display:flex; align-items:center; justify-content:center; gap:10px; color:var(--muted); font-size:13px; }
   #auth .powered a { color:var(--brand); font-weight:700; text-decoration:none; }
   [hidden] { display:none !important; }
@@ -128,8 +132,10 @@
     <div id="loginMsg"></div>
     <label for="liUser">Username</label><input id="liUser" name="username" autocapitalize="none" autocorrect="off" autocomplete="username">
     <label for="liPass">Password</label><input id="liPass" name="password" type="password" autocomplete="current-password">
+    <div id="liCodeWrap" hidden><label for="liCode">6-digit code (or a recovery code)</label><input id="liCode" name="code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" placeholder="123 456"></div>
     <button class="primary" type="submit">Sign in</button>
   </form>
+  <div id="gate" class="gatebox" hidden><h2 id="gateTitle" style="margin-top:22px"></h2><div id="gateBody"></div><p class="muted" style="text-align:center;margin-top:14px"><a href="#" id="gateOut" style="color:var(--secondary-text);font-weight:600">Sign out</a></p></div>
   <form id="setupForm" autocomplete="off" hidden>
     <h2 style="margin-top:24px">Set up your shop</h2>
     <p class="muted">You are the first person here, so this account will be the admin. You can add billers afterwards.</p>
@@ -360,6 +366,7 @@
         <button class="ghost" id="savePw" style="margin-top:10px">Change password</button>
       </details>
     </div>
+    <div class="card" id="secCard"></div>
     <div data-admin>
     <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button></div>
     <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
@@ -424,6 +431,8 @@
 </nav>
 <script src="vendor/zxing-library.min.js"></script>
 <script src="vendor/zxing-browser.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="twofactor.js"></script>
 <script src="auth.js"></script>
 </body>
 </html>

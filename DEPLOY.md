@@ -25,8 +25,34 @@ Then set a **setup code**, so that nobody but you can create the first admin acc
 npx wrangler secret put SETUP_CODE      # type a long random code when asked
 ```
 
-Open the `*.workers.dev` address. The first-time setup screen asks for that code. After you create the shop and its
-admin, the setup screen can never be used again.
+Then set the two keys for **two-factor sign-in** (both free; nothing is sent by SMS or email):
+
+```bash
+npx wrangler secret put AUTH_SECRET     # 32+ random characters. Encrypts authenticator secrets. KEEP A COPY.
+npx wrangler secret put RECOVERY_KEY    # 24+ random characters. Optional, for a lost admin password (below).
+```
+
+Open the `*.workers.dev` address. The first-time setup screen asks for the setup code. After you create the shop and its
+admin, the setup screen can never be used again. The admin is then asked to set up two-factor with an authenticator app
+(Google Authenticator, Microsoft Authenticator or Authy) and is shown 10 one-time recovery codes.
+
+**Keep `AUTH_SECRET` safe and never change it.** If it is lost or changed, authenticator codes stop working (recovery codes
+still do, and an admin can reset someone's two-factor). If `AUTH_SECRET` is not set at all, two-factor is simply unavailable
+and nobody is forced to use it, so you can never lock everyone out by forgetting it.
+
+### Lost admin password or phone
+
+If another admin exists, they use More → People → **Reset two-factor** or **Set password** for that person. If the only
+admin is locked out, and you set `RECOVERY_KEY`, the operator can reset them from a terminal:
+
+```bash
+curl -X POST https://YOUR-ADDRESS/api/auth/recover -H 'content-type: application/json' \
+  -d '{"key":"<RECOVERY_KEY>","username":"<admin username>","new_password":"<a temporary password>"}'
+```
+
+This clears that person's password, two-factor and sessions; they must choose a new password and set up two-factor again at
+next sign-in. It allows 5 tries per 10 minutes and every use is written to the activity log. Without `RECOVERY_KEY` set,
+the address does not exist.
 
 ## Use your own address
 
@@ -117,6 +143,8 @@ project was built and tested with. You don't need `cf`.
 | `TRUST_PROXY` | `"1"`: use Cloudflare's visitor address for sign-in rate limits |
 | `PBKDF2_ITERATIONS` | Password hashing cost (see above) |
 | `SETUP_CODE` (secret) | Needed once, to create the first admin |
+| `AUTH_SECRET` (secret) | Encrypts authenticator secrets; turns two-factor on. Keep a copy, never change it |
+| `RECOVERY_KEY` (secret) | Optional; 24+ characters; enables operator recovery of a locked-out admin |
 | `TENANT_ID` | Name of the shop this deployment serves (default `main`) |
 
 ## Trying it on your computer

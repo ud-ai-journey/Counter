@@ -166,6 +166,11 @@ export function createApp(db, options = {}) {
   const base = cleanBase(options.basePath ?? env.BASE_PATH);
   const secureCookie = options.secureCookie ?? env.COOKIE_SECURE === '1';
   const setupCode = options.setupCode ?? env.SETUP_CODE ?? '';
+  // AUTH_SECRET encrypts authenticator secrets; RECOVERY_KEY (optional) lets the person running the server rescue a locked-out admin.
+  const authSecret = options.authSecret ?? env.AUTH_SECRET ?? '';
+  const recoveryKey = String(options.recoveryKey ?? env.RECOVERY_KEY ?? '');
+  if (authSecret) auth.configureAuth({ authSecret });
+  let recoverTries = [];
   const trustProxy = options.trustProxy ?? env.TRUST_PROXY === '1';
   const now = options.now ?? (() => Date.now());
   // When another site fronts this app (fawlabs.in on Vercel passing /tillo through), the request arrives from that site's servers.
@@ -214,7 +219,7 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/brand$/, 'public', () => { const s = billing.getSettings(db); return { shop_name: s.shop_name, tagline: s.tagline, theme: s.theme, brand_color: s.brand_color }; }],
     ['GET', /^\/api\/invoice\/([\w-]+)$/, 'public', (c) => billing.getBillByToken(db, c.m[1])],
     ['GET', /^\/api\/credit-note\/([\w-]+)$/, 'public', (c) => returns.getCreditNoteByToken(db, c.m[1])],
-    ['GET', /^\/api\/auth\/me$/, 'public', (c) => ({ user: c.user, needs_setup: auth.needsSetup(db) })],
+    ['GET', /^\/api\/auth\/me$/, 'public', (c) => ({ user: c.user, needs_setup: auth.needsSetup(db), ...(c.user ? { two_factor: auth.twoFactorStatus(db, c.user) } : {}) })],
 
     // ---- anyone signed in
     ['GET', /^\/api\/items$/, 'user', (c) => hideCost(c.user, api.listItems(c.url.searchParams.get('q') ?? ''))],
@@ -267,6 +272,7 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/users$/, 'admin', () => auth.listUsers(db)],
     ['POST', /^\/api\/users$/, 'admin', async (c) => [201, await auth.createUser(db, await c.body(), c.user, now())]],
     ['PUT', /^\/api\/users\/(\d+)$/, 'admin', async (c) => auth.updateUser(db, id(c.m), await c.body(), c.user, now())],
+    ['POST', /^\/api\/users\/(\d+)\/2fa\/reset$/, 'admin', async (c) => auth.resetTwoFactor(db, id(c.m), c.user, now()), (c) => `Cleared two-factor for person #${id(c.m)}`],
     ['POST', /^\/api\/users\/(\d+)\/password$/, 'admin', async (c) => auth.resetPassword(db, id(c.m), (await c.body()).password, c.user, now())],
     ['GET', /^\/api\/audit$/, 'admin', (c) => auth.listAudit(db, { limit: c.url.searchParams.get('limit'), before: c.url.searchParams.get('before') })],
   ];
@@ -293,7 +299,7 @@ export function createApp(db, options = {}) {
         if (method === 'POST' && path === '/api/auth/login') {
           if (tooMany(clientIp(request, extra))) throw new auth.Denied('Too many attempts from this device. Wait ten minutes.', 429, 'locked');
           const r = await auth.login(db, await readBody(request), now());
-          return reply(200, { user: r.user }, { 'set-cookie': sessionCookie(request, r.token, auth.SESSION_MS / 1000) });
+          return reply(200, { user: r.user, ...(r.recovery_left !== undefined ? { recovery_left: r.recovery_left } : {}) }, { 'set-cookie': sessionCookie(request, r.token, auth.SESSION_MS / 1000) });
         }
         if (method === 'POST' && path === '/api/auth/setup') {
           if (tooMany(clientIp(request, extra))) throw new auth.Denied('Too many attempts from this device. Wait ten minutes.', 429, 'locked');
@@ -314,11 +320,37 @@ export function createApp(db, options = {}) {
           return reply(200, await auth.changeOwnPassword(db, user, { current: b.current, next: b.next }, token, now()));
         }
 
+        // two-factor set-up for the signed-in person
+        if (method === 'POST' && path.startsWith('/api/auth/2fa/')) {
+          if (!user) throw new auth.Denied('Please sign in', 401, 'auth');
+          const b = await readBody(request), sub = path.slice('/api/auth/2fa/'.length);
+          if (sub === 'start') return reply(200, await auth.startTwoFactor(db, user, b, billing.getSettings(db).shop_name || 'Tillo', now()));
+          if (sub === 'enable') return reply(200, await auth.enableTwoFactor(db, user, b, now()));
+          if (sub === 'disable') return reply(200, await auth.disableTwoFactor(db, user, b, now()));
+          if (sub === 'recovery-codes') return reply(200, await auth.newRecoveryCodesFor(db, user, b, now()));
+          return reply(404, { error: 'Not found' });
+        }
+        // The way back in for a locked-out admin. It does not exist at all unless the person running the server set a RECOVERY_KEY.
+        if (method === 'POST' && path === '/api/auth/recover') {
+          if (recoveryKey.length < 24) return reply(404, { error: 'Not found' });
+          const t = now();
+          recoverTries = recoverTries.filter((x) => t - x < 600_000);
+          if (recoverTries.length >= 5) throw new auth.Denied('Too many attempts. Wait ten minutes.', 429, 'locked');
+          recoverTries.push(t);
+          const b = await readBody(request);
+          if (!auth.safeEqual(b.key, recoveryKey)) { auth.audit(db, null, 'recovery_failed', 'Wrong recovery key', t); throw new auth.Denied('Not allowed', 403, 'recovery_denied'); }
+          return reply(200, await auth.recoverAccount(db, { username: b.username, newPassword: b.new_password }, t));
+        }
+
         for (const [rmethod, re, who, handler, note] of ROUTES) {
           if (rmethod !== method) continue;
           const m = path.match(re);
           if (!m) continue;
           if (who !== 'public' && !user) throw new auth.Denied('Please sign in', 401, 'auth');
+          if (who !== 'public') { // until these are done, nothing else works, however the page behaves: the server enforces it
+            if (user.must_change_password) throw new auth.Denied('Choose a new password to continue', 403, 'must_change_password');
+            if (auth.requiresTwoFactor(db, user) && !user.twofa) throw new auth.Denied('Set up two-factor sign-in to continue', 403, 'needs_2fa');
+          }
           if (who === 'admin' && !admin(user)) throw new auth.Denied('Only an admin can do this', 403, 'admin_only');
           let parsed; // handlers read the body through this, and the audit note can quote it
           const ctx = { m, url, user, bodyText: '', lateOk: false,

@@ -1,5 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.mjs';
@@ -35,8 +37,18 @@ export function createServer(db, options = {}) {
   return server;
 }
 
+// For running on your own computer: the key that encrypts authenticator secrets is made once and kept in data/auth.key
+// (never committed). On a real server, set the AUTH_SECRET setting instead.
+function localAuthSecret() {
+  if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
+  const file = 'data/auth.key';
+  mkdirSync('data', { recursive: true });
+  if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString('hex'), { mode: 0o600 });
+  return readFileSync(file, 'utf8').trim();
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 3000);
   const base = cleanBase(process.env.BASE_PATH);
-  createServer(openDb()).listen(port, '0.0.0.0', () => console.log(`Tillo on http://localhost:${port}${base}/`));
+  createServer(openDb(), { authSecret: localAuthSecret() }).listen(port, '0.0.0.0', () => console.log(`Tillo on http://localhost:${port}${base}/`));
 }

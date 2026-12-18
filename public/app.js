@@ -9,7 +9,7 @@ const toPaise = (v) => Math.round(Number(v || 0) * 100);
 async function api(path, opts) {
   const res = await fetch(path, opts && { ...opts, headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts.body) });
   const data = await res.json();
-  if (res.status === 401 && data.code === 'auth') { location.reload(); throw new Error('Please sign in again'); }
+  if ((res.status === 401 && data.code === 'auth') || (res.status === 403 && (data.code === 'needs_2fa' || data.code === 'must_change_password'))) { location.reload(); throw new Error('Please sign in again'); }
   if (!res.ok) throw new Error(data.error || 'Something went wrong');
   return data;
 }
@@ -315,6 +315,7 @@ $('sBrandColor').oninput = () => { look.brand_color = $('sBrandColor').value; dr
 $('clearBrand').onclick = () => { look.brand_color = ''; drawLook(); };
 $('sTagline').oninput = () => Theme.apply({ ...settings, ...look, tagline: $('sTagline').value });
 async function loadShop() {
+  drawSecurity();
   settings = await api('api/settings');
   for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
   look = { theme: settings.theme || 'silk', brand_color: settings.brand_color || '' };
@@ -996,9 +997,11 @@ async function loadUsers() {
     return `<div class="card" style="${u.active ? '' : 'opacity:.6'}"><div class="row"><div><strong>${esc(u.name)}</strong>${self ? ' <span class="muted">(you)</span>' : ''}
       <div class="muted">${esc(u.username)} · ${ago(u.last_login_at)}</div></div>
       <span class="tag">${u.role === 'admin' ? 'Admin' : 'Biller'}${u.active ? '' : ' · off'}</span></div>
+      <div class="muted" style="margin-top:4px">${u.totp_enabled ? 'Two-factor: on' : 'Two-factor: off'}</div>
       ${self ? '' : `<div class="row" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap">
         <button class="ghost" data-role="${u.id}" data-to="${u.role === 'admin' ? 'biller' : 'admin'}">Make ${u.role === 'admin' ? 'biller' : 'admin'}</button>
-        <button class="ghost" data-active="${u.id}" data-to="${u.active ? 0 : 1}">${u.active ? 'Switch off' : 'Switch on'}</button></div>`}
+        <button class="ghost" data-active="${u.id}" data-to="${u.active ? 0 : 1}">${u.active ? 'Switch off' : 'Switch on'}</button>
+        ${u.totp_enabled ? `<button class="ghost" data-reset2fa="${u.id}">Reset two-factor</button>` : ''}</div>`}
       <details><summary>Set a new password</summary><input type="password" autocomplete="new-password" placeholder="At least 8 characters" data-pw="${u.id}">
         <button class="ghost" style="margin-top:8px" data-setpw="${u.id}">Save password</button></details></div>`;
   }).join('');
@@ -1008,7 +1011,10 @@ $('userList').onclick = async (e) => {
   try {
     if (d.role) await api(`api/users/${d.role}`, { method: 'PUT', body: { role: d.to } });
     else if (d.active) await api(`api/users/${d.active}`, { method: 'PUT', body: { active: d.to === '1' } });
-    else if (d.setpw) {
+    else if (d.reset2fa) {
+      if (!confirm('Clear this person\'s two-factor sign-in? They will be signed out and must set it up again. Use this if they lost their phone.')) return;
+      await api(`api/users/${d.reset2fa}/2fa/reset`, { method: 'POST', body: {} });
+    } else if (d.setpw) {
       await api(`api/users/${d.setpw}/password`, { method: 'POST', body: { password: document.querySelector(`[data-pw="${d.setpw}"]`).value } });
       msg($('userMsg'), 'Password changed. They are signed out everywhere and must sign in again.', true);
       return loadUsers();
@@ -1102,3 +1108,38 @@ $('hmAttention').onclick = (e) => {
 
 drawAccount();
 if (isAdmin()) show('home'); // an admin lands on how the shop is doing; billers land on the billing screen
+
+
+// ================= SECURITY CARD (More) =================
+async function drawSecurity() {
+  const el = $('secCard');
+  let t;
+  try { t = (await api('api/auth/me')).two_factor; } catch (e) { return; }
+  if (!t) return;
+  const e = TwoFA.esc;
+  if (!t.available) { el.innerHTML = '<strong>Two-factor sign-in</strong><p class="muted" style="margin:4px 0 0">Not available on this server yet.</p>'; return; }
+  const low = t.enabled && t.recovery_left <= 3;
+  el.innerHTML = `<div class="row"><div><strong>Two-factor sign-in</strong><div class="muted">${t.enabled ? 'Each sign-in asks for a code from your authenticator app.' : 'Off. Turn it on so a stolen password is not enough.'}</div></div><span class="tag ${t.enabled ? '' : 'lime'}">${t.enabled ? 'On' : 'Off'}</span></div>
+    <div id="secBody" style="margin-top:12px">${t.enabled ? `<div class="muted ${low ? 'low' : ''}" style="margin-bottom:8px">${t.recovery_left} recovery code${t.recovery_left === 1 ? '' : 's'} left${low ? ': make new ones soon' : ''}</div>
+      <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" id="secNew">New recovery codes</button>${t.required ? '' : '<button class="ghost" id="secOff">Switch off</button>'}</div>` : '<button class="primary cta" id="secOn" style="margin-top:0">Set up two-factor</button>'}</div>
+    ${isAdmin() ? `<label style="margin-top:16px">Who must use two-factor</label><div class="row" style="gap:8px"><select id="secPolicy"><option value="admins" ${t.policy === 'admins' ? 'selected' : ''}>Admins only</option><option value="everyone" ${t.policy === 'everyone' ? 'selected' : ''}>Everyone</option></select><button class="ghost" id="secPolicySave">Save</button></div><div id="secMsg"></div>` : ''}`;
+  const body = $('secBody');
+  if ($('secOn')) $('secOn').onclick = () => TwoFA.enrol(body, { onDone: drawSecurity });
+  // renewing codes and switching off both ask again for the password and a current code
+  const confirmThen = (label, path, after) => {
+    body.innerHTML = `<div id="scMsg"></div><label>Your password</label><input id="scPw" type="password" autocomplete="current-password"><label>Current 6-digit code from the app</label><input id="scCode" inputmode="numeric" maxlength="7" autocomplete="one-time-code">
+      <button class="primary" id="scGo" style="margin-top:12px">${e(label)}</button>`;
+    $('scGo').onclick = async () => {
+      try { after(await TwoFA.call(path, { password: $('scPw').value, code: $('scCode').value })); } catch (err) { TwoFA.msg($('scMsg'), err.message); }
+    };
+  };
+  if ($('secNew')) $('secNew').onclick = () => confirmThen('Make new codes', 'api/auth/2fa/recovery-codes', (r) => {
+    body.innerHTML = `<div class="msg ok">New recovery codes. The old ones no longer work.</div><div class="codes">${r.recovery_codes.map((c) => `<code>${e(c)}</code>`).join('')}</div><button class="ghost" id="scDone">Done</button>`;
+    $('scDone').onclick = drawSecurity;
+  });
+  if ($('secOff')) $('secOff').onclick = () => confirmThen('Switch off', 'api/auth/2fa/disable', drawSecurity);
+  if ($('secPolicySave')) $('secPolicySave').onclick = async () => {
+    try { await api('api/settings', { method: 'PUT', body: { require_2fa: $('secPolicy').value } }); TwoFA.msg($('secMsg'), 'Saved.', true); }
+    catch (err) { TwoFA.msg($('secMsg'), err.message); }
+  };
+}

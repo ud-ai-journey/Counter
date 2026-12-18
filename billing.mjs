@@ -15,7 +15,7 @@ export function getSettings(db) {
 }
 
 export function saveSettings(db, body) {
-  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline'];
+  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa'];
   const days = Number(body.return_days ?? 0);
   if (!Number.isInteger(days) || days < 0 || days > 365) throw new Bad('Return period must be a whole number of days, 0 to 365');
   const rate = Number(body.service_gst_rate ?? 0);
@@ -23,6 +23,7 @@ export function saveSettings(db, body) {
   if (body.theme !== undefined && !THEME_IDS.includes(body.theme)) throw new Bad('Unknown theme');
   if (body.brand_color !== undefined && body.brand_color !== '' && !/^#[0-9a-fA-F]{6}$/.test(body.brand_color)) throw new Bad('Brand colour must look like #7a1f4d');
   if (body.tagline !== undefined && String(body.tagline).length > 60) throw new Bad('Tagline can be at most 60 characters');
+  if (body.require_2fa !== undefined && !['admins', 'everyone'].includes(body.require_2fa)) throw new Bad('Two-factor policy must be admins or everyone');
   const prefix = String(body.invoice_prefix ?? 'INV').trim().toUpperCase();
   // Invoice numbers must stay within 16 characters: prefix + "/26-27/" + 5 digits.
   if (!/^[A-Z0-9]{1,4}$/.test(prefix)) throw new Bad('Invoice prefix must be 1 to 4 letters or digits');

@@ -10,6 +10,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../db.mjs';
 import { createServer } from '../server.mjs';
+import * as tf from '../twofactor.mjs';
 import { browser, runScenario } from './scenario.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -139,4 +140,49 @@ test('on Cloudflare under /tillo, behind a front site at fawlabs.in: pages, API,
     assert.ok(r.status >= 400 || !/ShopDO|durable_objects/.test(t), `${p} -> ${r.status}`);
   }
   await worker.stop();
+});
+
+
+test('on Cloudflare: two-factor is enforced, survives a restart, degrades safely without its key, and operator recovery works', { timeout: 240000 }, async () => {
+  const persist = mkdtempSync(join(tmpdir(), 'tillo-e2e-2fa-'));
+  const vars = { AUTH_SECRET: 'cloudflare-e2e-auth-secret-0123456789', RECOVERY_KEY: 'cloudflare-e2e-recovery-key-0123456789abc' };
+  const OWNER = { name: 'Owner', username: 'owner', password: 'correct horse' };
+  let w = await startWorker(vars, persist);
+  const owner = browser(w.base);
+  assert.equal((await owner.post('/api/auth/setup', OWNER)).status, 201);
+  const gated = await owner.get('/api/items');
+  assert.equal(gated.status, 403); assert.equal(gated.data.code, 'needs_2fa');          // enforced by the server, in Cloudflare's runtime too
+  const start = (await owner.post('/api/auth/2fa/start', { password: OWNER.password })).data;
+  const secret = tf.b32decode(start.secret);
+  const on = await owner.post('/api/auth/2fa/enable', { code: await tf.totpAt(secret, Date.now()) });
+  assert.equal(on.status, 200); const codes = on.data.recovery_codes;
+  assert.equal((await owner.get('/api/items')).status, 200);
+
+  // restart on the same stored data and the same AUTH_SECRET: the encrypted secret is still readable, and a new code works
+  await w.stop(); w = await startWorker(vars, persist);
+  const again = browser(w.base);
+  assert.equal((await again.post('/api/auth/login', OWNER)).data.code, 'code_required');
+  assert.equal((await again.post('/api/auth/login', { ...OWNER, code: '000000' })).data.code, 'bad_code');
+  const next = await again.post('/api/auth/login', { ...OWNER, code: await tf.totpAt(secret, Date.now() + 30_000) });   // the next 30 seconds: accepted, and newer than the one used
+  assert.equal(next.status, 200, JSON.stringify(next.data));
+
+  // the server loses its AUTH_SECRET (a different one is set): authenticator codes cannot be read, recovery codes still work
+  await w.stop(); w = await startWorker({ ...vars, AUTH_SECRET: 'a-completely-different-secret-0123456789' }, persist);
+  const lost = browser(w.base);
+  assert.equal((await lost.post('/api/auth/login', { ...OWNER, code: await tf.totpAt(secret, Date.now() + 60_000) })).data.code, 'bad_code');
+  const viaCode = await lost.post('/api/auth/login', { ...OWNER, code: codes[0] });
+  assert.equal(viaCode.status, 200); assert.equal(viaCode.data.recovery_left, 9);
+
+  // operator recovery: wrong key refused, right key resets, the old session dies, a new password is forced
+  await w.stop(); w = await startWorker(vars, persist);
+  const op = browser(w.base);
+  assert.equal((await op.post('/api/auth/recover', { key: 'not-the-key-not-the-key-not-the-key', username: 'owner', new_password: 'a-new-password-1' })).status, 403);
+  assert.equal((await op.post('/api/auth/recover', { key: vars.RECOVERY_KEY, username: 'owner', new_password: 'a-new-password-1' })).status, 200);
+  const oldSession = browser(w.base); oldSession.cookie = owner.cookie;                                    // the first sign-in's cookie, at the new address
+  assert.equal((await oldSession.get('/api/items')).status, 401);
+  const back = browser(w.base);
+  const login = await back.post('/api/auth/login', { username: 'owner', password: 'a-new-password-1' });
+  assert.equal(login.status, 200); assert.equal(login.data.user.must_change_password, true);
+  assert.equal((await back.get('/api/items')).data.code, 'must_change_password');
+  await w.stop();
 });
