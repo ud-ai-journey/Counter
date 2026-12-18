@@ -1,6 +1,5 @@
 const randomUUID = () => crypto.randomUUID();
 import { tx } from './dbcore.mjs';
-import { checkDiscount } from './limits.mjs';
 import { toPaise, splitInclusive, splitTax, allocate, financialYear, stamp } from './money.mjs';
 
 export class Bad extends Error {}
@@ -16,7 +15,7 @@ export function getSettings(db) {
 }
 
 export function saveSettings(db, body) {
-  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa', 'biller_max_discount_pct', 'biller_max_refund', 'biller_max_refund_day'];
+  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa', 'biller_max_refund', 'biller_max_refund_day'];
   const days = Number(body.return_days ?? 0);
   if (!Number.isInteger(days) || days < 0 || days > 365) throw new Bad('Return period must be a whole number of days, 0 to 365');
   const rate = Number(body.service_gst_rate ?? 0);
@@ -25,10 +24,6 @@ export function saveSettings(db, body) {
   if (body.brand_color !== undefined && body.brand_color !== '' && !/^#[0-9a-fA-F]{6}$/.test(body.brand_color)) throw new Bad('Brand colour must look like #7a1f4d');
   if (body.tagline !== undefined && String(body.tagline).length > 60) throw new Bad('Tagline can be at most 60 characters');
   if (body.require_2fa !== undefined && !['admins', 'everyone'].includes(body.require_2fa)) throw new Bad('Two-factor policy must be admins or everyone');
-  if (body.biller_max_discount_pct !== undefined) {
-    const n = Number(body.biller_max_discount_pct);
-    if (!['string', 'number'].includes(typeof body.biller_max_discount_pct) || String(body.biller_max_discount_pct).trim() === '' || !Number.isFinite(n) || n < 0 || n > 100) throw new Bad('Biller discount limit must be a percentage from 0 to 100');
-  }
   for (const k of ['biller_max_refund', 'biller_max_refund_day']) {
     if (body[k] === undefined) continue;
     const n = Number(body[k]);
@@ -74,7 +69,7 @@ function validatePayments(list) {
   });
 }
 
-// `actor` is the signed-in user making the bill; a biller is held to the discount limit. Left out, no limit applies (tests, internal use).
+// Discounts are the shop's own choice, so billers are not limited on them. (`actor` is accepted for callers that pass the signed-in user.)
 export function createBill(db, body, now = new Date(), actor) {
   const clientKey = String(body.client_key ?? '').trim();
   if (!clientKey) throw new Bad('Missing client_key (stops a double tap making two bills)');
@@ -127,7 +122,6 @@ export function createBill(db, body, now = new Date(), actor) {
     const discount = toPaise(body.discount ?? 0);
     if (!Number.isInteger(discount) || discount < 0) throw new Bad('Discount cannot be negative');
     if (discount > gross) throw new Bad('Discount cannot be more than the bill');
-    checkDiscount(db, actor, discount, gross);
     const shares = allocate(discount, lines.map((l) => l.gross));
     const interstate = body.interstate ? 1 : 0;
 

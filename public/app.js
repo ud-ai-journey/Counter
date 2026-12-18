@@ -83,9 +83,6 @@ function renderCart() {
 }
 function renderTotals() {
   const sub = subtotalPaise(), total = totalPaise(), due = total - paidPaise();
-  // Billers see their limit up front, so a refusal at Save is never a surprise. The server is what enforces it.
-  const pct = Number(settings.biller_max_discount_pct);
-  $('discHint').textContent = !isAdmin() && Number.isFinite(pct) ? `You can give up to ${pct}% off${sub > 0 ? ` (${rp(Math.floor((sub * pct) / 100))} on this bill)` : ''}. For more, ask an admin.` : '';
   $('totals').innerHTML = `<div class="card"><div class="row"><span>Items</span><span>${rp(sub)}</span></div>
     ${sub !== total ? `<div class="row"><span>Discount</span><span>−${rp(sub - total)}</span></div>` : ''}
     <div class="row price"><span>Total</span><span>${rp(total)}</span></div>

@@ -624,38 +624,27 @@ test('without an AUTH_SECRET nothing is required and nobody is locked out, and t
 const rupeesNum = (p) => p / 100;
 const billOf = (s, qty, extra = {}) => s.biller.post('/api/bills', { client_key: crypto.randomUUID(), lines: [{ item_id: s.item.id, qty }], payments: [{ method: 'cash', amount: 2000 * qty }], ...extra });
 
-test('biller discount limit: over the limit is refused and saves nothing, at the limit is fine, an admin is not limited, and the attempt is logged', async () => {
-  const s = await seeded();                       // default limit: 10%; one saree costs 2000, so 200 off is the most
-  const stock = () => s.db.prepare('select qty from items where id = ?').get(s.item.id).qty;
-  const over = await billOf(s, 1, { discount: 201, payments: [{ method: 'cash', amount: 1799 }] });
-  assert.equal(over.status, 403); assert.equal(over.data.code, 'limit');
-  assert.match(over.data.error, /at most 10% off.*₹200.*admin/);
-  assert.equal(stock(), 5); assert.equal(s.db.prepare('select count(*) as n from bills').get().n, 0, 'a refused bill leaves no trace');
-  assert.equal((await billOf(s, 1, { discount: 200, payments: [{ method: 'cash', amount: 1800 }] })).status, 201);
-  // a hand-made request cannot slip a bigger figure through as a string, a decimal, or a repeat
-  assert.equal((await billOf(s, 1, { discount: '300', payments: [{ method: 'cash', amount: 1700 }] })).status, 403);
-  assert.equal((await billOf(s, 1, { discount: 200.5, payments: [{ method: 'cash', amount: 1799.5 }] })).status, 403);
-  // the owner gives 50% without a limit
-  const big = await s.owner.post('/api/bills', { client_key: crypto.randomUUID(), lines: [{ item_id: s.item.id, qty: 1 }], discount: 1000, payments: [{ method: 'cash', amount: 1000 }] });
-  assert.equal(big.status, 201);
-  const log = (await s.owner.get('/api/audit')).data;
-  const blocked = (log.rows ?? log).filter((r) => r.action === 'limit');
-  assert.equal(blocked.length, 3); assert.match(blocked[0].detail, /Priya|Blocked/); assert.equal(blocked[0].user_name, 'Priya');
+test('discounts are the shop\'s own choice: a biller can give any discount, up to the whole bill and no more, on a bill or when delivering an order', async () => {
+  const s = await seeded();                       // one saree costs ₹2,000
+  assert.equal((await billOf(s, 1, { discount: 1000, payments: [{ method: 'cash', amount: 1000 }] })).status, 201, '50% off is allowed');
+  assert.equal((await billOf(s, 1, { discount: 2000, payments: [] })).status, 201, 'a free item is allowed too');
+  const over = await billOf(s, 1, { discount: 2001, payments: [] });
+  assert.equal(over.status, 400); assert.match(over.data.error, /more than the bill/, 'but never more than the bill');
+  const o = (await s.biller.post('/api/orders', { client_key: 'od1', customer: { mobile: '9848012345', name: 'Lakshmi' }, due_date: '2099-01-01', lines: [{ garment: 'Blouse', price: 800 }] })).data;
+  await s.biller.post(`/api/orders/${o.id}/status`, { status: 'ready' });
+  assert.equal((await s.biller.post(`/api/orders/${o.id}/deliver`, { discount: 300, payments: [{ method: 'cash', amount: 500 }] })).status, 200);
+  const log = (await s.owner.get('/api/audit')).data; assert.equal((log.rows ?? log).filter((r) => r.action === 'limit').length, 0, 'nothing was blocked');
+  assert.equal((await s.owner.put('/api/settings', { biller_max_discount_pct: 5 })).status, 200, 'an old setting is just ignored');
+  assert.equal((await billOf(s, 1, { discount: 1000, payments: [{ method: 'cash', amount: 1000 }] })).status, 201);
 });
 
-test('biller discount limit: the owner sets it, a biller cannot, 0 means no discount at all, and bad values are refused', async () => {
+test('refund limit settings: bad values are refused, good ones are kept', async () => {
   const s = await seeded();
-  assert.equal((await s.biller.put('/api/settings', { biller_max_discount_pct: 100 })).status, 403);
-  assert.equal((await s.owner.put('/api/settings', { biller_max_discount_pct: 20 })).status, 200);
-  assert.equal((await billOf(s, 1, { discount: 400, payments: [{ method: 'cash', amount: 1600 }] })).status, 201);
-  assert.equal((await billOf(s, 1, { discount: 401, payments: [{ method: 'cash', amount: 1599 }] })).status, 403);
-  assert.equal((await s.owner.put('/api/settings', { biller_max_discount_pct: 0 })).status, 200);
-  assert.equal((await billOf(s, 1, { discount: 1 })).status, 403);
-  assert.equal((await billOf(s, 1)).status, 201, 'no discount is always allowed');
-  for (const bad of [101, -1, 'abc', '', null]) assert.equal((await s.owner.put('/api/settings', { biller_max_discount_pct: bad })).status, 400, `limit ${JSON.stringify(bad)} must be refused`);
   for (const bad of [-5, 'abc', '', null, true, [5]]) assert.equal((await s.owner.put('/api/settings', { biller_max_refund: bad })).status, 400);
-  for (const bad of [true, [5], {}]) assert.equal((await s.owner.put('/api/settings', { biller_max_discount_pct: bad })).status, 400);
-  assert.equal((await s.owner.get('/api/settings')).data.biller_max_discount_pct, '0', 'refused values did not change it');
+  for (const bad of [-5, 'abc', '', null]) assert.equal((await s.owner.put('/api/settings', { biller_max_refund_day: bad })).status, 400);
+  assert.equal((await s.owner.get('/api/settings')).data.biller_max_refund, '2000', 'refused values changed nothing');
+  assert.equal((await s.owner.put('/api/settings', { biller_max_refund: 3000 })).status, 200);
+  assert.equal((await s.owner.get('/api/settings')).data.biller_max_refund, '3000');
 });
 
 test('biller refund limit: too much money back is refused whole, store credit and smaller refunds are fine, and exchanges are held to it too', async () => {
