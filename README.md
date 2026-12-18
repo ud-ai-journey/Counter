@@ -50,9 +50,8 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 - *Discount:* at most a percentage of the bill (default 10%). Over it, the bill is refused and nothing is saved.
 - *Money handed back:* at most an amount per return or exchange (default ₹2,000) and per biller per day (default ₹10,000, counted from midnight India time). Cash, UPI and card are added together, so splitting a refund across methods does not get round it. Credit left on the customer's account is not counted, as no money leaves.
 - A blocked attempt is written to the activity log with the person's name. For more than a limit allows, the admin does it signed in on their own phone. There is no way to approve from the biller's phone.
-- *Lowest prices for work:* the owner lists a lowest price per kind of work and garment (or "Any" garment). A biller can charge that much or more when taking a stitching, embroidery, alteration or other order, never less. A garment listed on its own wins over "Any". Billers see their lowest price on the order form; a refused order saves nothing. With no lowest prices listed, billers can charge any price, and the settings screen says so.
 - Billers cannot pick a GST rate for work (it is always the shop's rate), and nobody can bill work or an order's advance by a hand-made request to the bill route: work is billed only by delivering its order.
-- *Not covered:* the lowest price is the one control on what a biller charges for work; there is no cap per day, and an admin's own prices are never checked.
+- *Not covered:* the price a biller types for stitching or embroidery is not checked (a small shop is better served by looking at the order list and Activity than by a price list to maintain).
 
 The server enforces this. Every route is listed in `server.mjs` with who may use it; a route that is not listed does not exist.
 A test walks that table and checks each route for each kind of user.

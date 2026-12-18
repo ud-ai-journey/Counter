@@ -1,7 +1,7 @@
 import { tx } from './dbcore.mjs';
 import { toPaise, todayIST, stamp } from './money.mjs';
 import { Bad, createBill, getSettings, upsertCustomer } from './billing.mjs';
-import { checkServicePrice, restricted } from './limits.mjs';
+import { restricted } from './limits.mjs';
 
 const FLOW = ['received', 'cutting', 'stitching', 'ready']; // delivered is reached only by delivering (which bills)
 const KINDS = ['stitching', 'embroidery', 'alteration', 'other'];
@@ -35,7 +35,7 @@ function nextOrderNo(db) {
   return `ST-${String(n).padStart(4, '0')}`;
 }
 
-// `actor` is the signed-in user taking the order; a biller cannot charge below the owner's minimum prices. Left out, no limit applies.
+// `actor` is the signed-in user taking the order; a biller's work is always taxed at the shop's rate. Left out, no limit applies.
 export function createOrder(db, body, now = new Date(), actor) {
   const clientKey = String(body.client_key ?? '').trim();
   if (!clientKey) throw new Bad('Missing client_key (stops a double tap saving twice)');
@@ -65,7 +65,6 @@ export function createOrder(db, body, now = new Date(), actor) {
       if (!Number.isInteger(qty) || qty < 1) throw new Bad('Quantity must be a whole number, at least 1');
       const price = toPaise(l.price);
       if (!Number.isInteger(price) || price <= 0) throw new Bad(`Enter the price for ${garment}`);
-      checkServicePrice(db, actor, garment, kind, price);
       // The page never sends a GST rate for work; a hand-made request from a biller cannot pick a lower one than the shop's rate.
       const rate = restricted(actor) || l.gst_rate === undefined || l.gst_rate === '' ? defaultRate : Number(l.gst_rate);
       if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new Bad('GST % must be between 0 and 100');

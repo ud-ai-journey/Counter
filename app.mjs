@@ -242,7 +242,7 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/customer$/, 'user', (c) => billing.findCustomer(db, c.url.searchParams.get('mobile') ?? '')],
     ['POST', /^\/api\/customers\/(\d+)\/payments$/, 'user', async (c) => [201, billing.receivePayment(db, id(c.m), await c.body())],
       (c) => `Payment from customer #${id(c.m)}: ${c.bodyText}`],
-    ['POST', /^\/api\/orders$/, 'user', async (c) => { const body = await c.body(); const o = limited(c, () => orders.createOrder(db, body, undefined, c.user)); madeBy('orders', o.id, c.user); return [201, o]; }],
+    ['POST', /^\/api\/orders$/, 'user', async (c) => { const body = await c.body(); const o = orders.createOrder(db, body, undefined, c.user); madeBy('orders', o.id, c.user); return [201, o]; }],
     ['GET', /^\/api\/orders$/, 'user', (c) => orders.listOrders(db, { scope: c.url.searchParams.get('scope') ?? 'active', q: c.url.searchParams.get('q') ?? '' })],
     ['GET', /^\/api\/orders\/(\d+)$/, 'user', (c) => orders.getOrder(db, id(c.m))],
     ['PUT', /^\/api\/orders\/(\d+)$/, 'user', async (c) => orders.updateOrder(db, id(c.m), await c.body())],
