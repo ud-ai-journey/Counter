@@ -6,11 +6,13 @@ financial year, CGST/SGST or IGST).
 
 ## Run it
 
-Needs Node 24 or newer. There is nothing to install for the app itself.
+Needs Node 24 or newer. Running the app needs nothing installed; `npm install` adds Cloudflare's tools, which only the Cloudflare tests and deploy use.
 
 ```bash
 npm start            # http://localhost:3000   (PORT=3200 npm start to use another port)
-npm test             # runs every test
+npm test             # the unit and HTTP tests (fast)
+npm run test:worker  # the same app inside Cloudflare's own runtime (slower, needs no account)
+npm run dev:cloudflare  # run it the way it will run on Cloudflare, on http://localhost:8787
 npm run backup       # safe copy of the database into data/backups (keeps the newest 30)
 ```
 
@@ -19,6 +21,13 @@ Data lives in `data/shop.db` (not committed). To start again from nothing, stop 
 
 On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Typed barcodes and billing work there;
 **the camera only works on https**, so scanning needs the hosted version.
+
+## Where it runs
+
+- **On your computer and in tests:** Node with its built-in SQLite (`server.mjs`, `db.mjs`).
+- **On Cloudflare:** a Worker plus one Durable Object per shop, each with its own SQLite database (`worker.mjs`, `db-do.mjs`).
+  See [DEPLOY.md](DEPLOY.md). The billing logic is identical in both: one scripted day in a shop is run against both and must give the same hand-worked numbers.
+- `app.mjs` is the app itself (routes, permissions, sign-in). It speaks standard web requests, so it does not care which of the two it is in.
 
 ## Who can do what
 
@@ -32,6 +41,7 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 | Add products, change prices and stock, print labels | ✓ | |
 | See what the shop paid for goods | ✓ | |
 | Suppliers, purchases, reports, GST summary, CSV downloads | ✓ | |
+| **Home** (today at a glance, needs-attention list, sales by person) | ✓ | |
 | Shop settings and look and feel | ✓ | |
 | Add people, reset passwords, see the activity log | ✓ | |
 
@@ -81,8 +91,9 @@ The home-screen name and colour follow the shop (`/manifest.webmanifest`).
 
 ## Not done yet
 
-- Hosting on Cloudflare (needs the data layer moved from SQLite to Cloudflare D1, and a deploy account).
+- The first real deploy to Cloudflare (needs your login; see [DEPLOY.md](DEPLOY.md)). Everything is tested in Cloudflare's local runtime, not yet on the live service.
+- Many shops from one deployment: each shop already gets its own database, but there is no sign-up page, shop list or billing yet.
 - Spending a customer's advance or store credit as a payment at the counter (it is tracked and shown, but only settles in the ledger).
-- A discount limit for billers; a "sales by person" report; profit report.
+- A discount limit for billers; a profit report.
 - Proper forms instead of pop-up prompts for a few actions (cancel reasons, supplier payment, stock change).
 - Camera scanning has not been tested on a real iPhone.

@@ -1,4 +1,5 @@
-import { Bad, receivableTotals, getSettings } from './billing.mjs';
+import { Bad, receivableTotals, getSettings, listCustomers } from './billing.mjs';
+import { listOrders } from './orders.mjs';
 import { payableTotals } from './purchasing.mjs';
 import { todayIST } from './money.mjs';
 
@@ -31,14 +32,69 @@ const addUp = (rows) => rows.reduce((a, r) => {
   return a;
 }, { taxable_paise: 0, cgst_paise: 0, sgst_paise: 0, igst_paise: 0, amount_paise: 0 });
 
+
+const addDays = (iso, n) => new Date(new Date(iso + 'T00:00:00Z').getTime() + n * 86400000).toISOString().slice(0, 10);
+
+// Sales for a period, net of returns. Returns count on the day the credit note is issued.
+function salesTotals(db, from, to) {
+  const b = db.prepare(`select count(*) as n, coalesce(sum(gross_paise),0) as gross, coalesce(sum(discount_paise),0) as discount, coalesce(sum(total_paise),0) as total
+    from bills where status = 'active' and ${day('created_at')} between ? and ?`).get(from, to);
+  const cancelled = db.prepare(`select count(*) as n from bills where status = 'cancelled' and ${day('created_at')} between ? and ?`).get(from, to).n;
+  const r = db.prepare(`select count(*) as n, coalesce(sum(total_paise),0) as total from credit_notes where ${day('created_at')} between ? and ?`).get(from, to);
+  return { bills: b.n, cancelled_bills: cancelled, gross_paise: b.gross, discount_paise: b.discount, sales_paise: b.total, returns: r.n, returns_paise: r.total, net_sales_paise: b.total - r.total };
+}
+
+// Money in and out by method: customers paying us, refunds to customers, and what we paid suppliers.
+function moneyByMethod(db, from, to) {
+  const received = db.prepare(`select method, sum(amount_paise) as n from payments where ${day('at')} between ? and ? group by method`).all(from, to);
+  const refunded = db.prepare(`select method, sum(amount_paise) as n from refunds where ${day('at')} between ? and ? group by method`).all(from, to);
+  const paidOut = db.prepare(`select method, sum(amount_paise) as n from supplier_payments where ${day('at')} between ? and ? group by method`).all(from, to);
+  const pick = (rows, m) => num(rows.find((r) => r.method === m), 'n');
+  return ['cash', 'upi', 'card', 'bank'].map((m) => ({ method: m, received_paise: pick(received, m), refunded_paise: pick(refunded, m), paid_to_suppliers_paise: pick(paidOut, m) }))
+    .filter((r) => r.received_paise || r.refunded_paise || r.paid_to_suppliers_paise);
+}
+
+// Who sold what: each person's bills and the returns they handled. Records from before sign-in existed have no person.
+function staffSales(db, from, to) {
+  const sold = db.prepare(`select created_by as uid, count(*) as n, coalesce(sum(total_paise),0) as total from bills
+    where status = 'active' and ${day('created_at')} between ? and ? group by created_by`).all(from, to);
+  const back = db.prepare(`select created_by as uid, count(*) as n, coalesce(sum(total_paise),0) as total from credit_notes
+    where ${day('created_at')} between ? and ? group by created_by`).all(from, to);
+  const names = Object.fromEntries(db.prepare('select id, name from users').all().map((u) => [u.id, u.name]));
+  const rows = new Map();
+  const row = (uid) => {
+    const k = uid ?? 'none';
+    if (!rows.has(k)) rows.set(k, { user_id: uid ?? null, name: uid == null ? 'Not recorded' : (names[uid] ?? 'Removed person'), bills: 0, sales_paise: 0, returns: 0, returns_paise: 0, net_paise: 0 });
+    return rows.get(k);
+  };
+  for (const r of sold) { const x = row(r.uid); x.bills = r.n; x.sales_paise = r.total; }
+  for (const r of back) { const x = row(r.uid); x.returns = r.n; x.returns_paise = r.total; }
+  for (const x of rows.values()) x.net_paise = x.sales_paise - x.returns_paise;
+  return [...rows.values()].sort((a, b) => b.net_paise - a.net_paise || a.name.localeCompare(b.name));
+}
+
+// Items to look at: out of stock (variants) or counted below zero.
+const STOCK_ATTENTION = `from items i join products p on p.id = i.product_id where i.active = 1 and (i.qty < 0 or (i.kind = 'variant' and i.qty = 0))`;
+function stockAttention(db, limit) {
+  const items = db.prepare(`select p.name, i.size, i.colour, i.qty, i.kind ${STOCK_ATTENTION} order by i.qty, p.name limit ?`).all(limit)
+    .map((r) => ({ name: r.name, descr: [r.size, r.colour].filter(Boolean).join(' · '), qty: r.qty }));
+  const count = db.prepare(`select count(*) as n ${STOCK_ATTENTION}`).get().n;
+  return { count, items };
+}
+function stockTotals(db) {
+  const s = db.prepare(`select count(*) as items, coalesce(sum(case when qty > 0 then qty else 0 end),0) as units,
+      coalesce(sum(case when qty > 0 then qty * price_paise else 0 end),0) as retail,
+      coalesce(sum(case when qty > 0 then qty * last_cost_paise else 0 end),0) as cost,
+      coalesce(sum(case when qty > 0 and last_cost_paise = 0 then 1 else 0 end),0) as no_cost
+    from items where active = 1`).get();
+  return { items: s.items, units: s.units, retail_paise: s.retail, cost_paise: s.cost, items_without_cost: s.no_cost };
+}
+
 export function getReport(db, range, now = new Date()) {
   const { from, to } = range;
   const between = `d between ? and ?`;
 
-  const billStats = db.prepare(`select count(*) as n, coalesce(sum(gross_paise),0) as gross, coalesce(sum(discount_paise),0) as discount, coalesce(sum(total_paise),0) as total
-    from bills where status = 'active' and ${day('created_at')} between ? and ?`).get(from, to);
-  const cancelled = db.prepare(`select count(*) as n from bills where status = 'cancelled' and ${day('created_at')} between ? and ?`).get(from, to).n;
-  const returned = db.prepare(`select count(*) as n, coalesce(sum(total_paise),0) as total from credit_notes where ${day('created_at')} between ? and ?`).get(from, to);
+  const sales = salesTotals(db, from, to);
 
   const byRate = db.prepare(`select rate, sum(taxable) as taxable, sum(cgst) as cgst, sum(sgst) as sgst, sum(igst) as igst, sum(amount) as amount
     from (${LINES}) where ${between} group by rate order by rate`).all(from, to).map((r) => ({ rate: r.rate, ...taxRow(r) }));
@@ -58,13 +114,7 @@ export function getReport(db, range, now = new Date()) {
   const outputTax = output.cgst_paise + output.sgst_paise + output.igst_paise;
   const inputTax = num(purchases, 'gst');
 
-  const received = db.prepare(`select method, sum(amount_paise) as n from payments where ${day('at')} between ? and ? group by method`).all(from, to);
-  const refunded = db.prepare(`select method, sum(amount_paise) as n from refunds where ${day('at')} between ? and ? group by method`).all(from, to);
-  const paidOut = db.prepare(`select method, sum(amount_paise) as n from supplier_payments where ${day('at')} between ? and ? group by method`).all(from, to);
-  const methods = ['cash', 'upi', 'card', 'bank'];
-  const pick = (rows, m) => num(rows.find((r) => r.method === m), 'n');
-  const money = methods.map((m) => ({ method: m, received_paise: pick(received, m), refunded_paise: pick(refunded, m), paid_to_suppliers_paise: pick(paidOut, m) }))
-    .filter((r) => r.received_paise || r.refunded_paise || r.paid_to_suppliers_paise);
+  const money = moneyByMethod(db, from, to);
 
   const dailyRows = db.prepare(`select d, sum(amount) as amount from (${LINES}) where ${between} group by d order by d`).all(from, to);
   const dailyBills = Object.fromEntries(db.prepare(`select ${day('created_at')} as d, count(*) as n from bills where status = 'active' and ${day('created_at')} between ? and ? group by d`).all(from, to).map((r) => [r.d, r.n]));
@@ -84,14 +134,7 @@ export function getReport(db, range, now = new Date()) {
     group by cl.name, cl.descr order by amount desc`).all(from, to).map((r) => ({ name: r.name, descr: r.descr, qty: r.qty, amount_paise: r.amount }));
 
   // Stock and dues are "as of now", not for the period.
-  const stock = db.prepare(`select count(*) as items, coalesce(sum(case when qty > 0 then qty else 0 end),0) as units,
-      coalesce(sum(case when qty > 0 then qty * price_paise else 0 end),0) as retail,
-      coalesce(sum(case when qty > 0 then qty * last_cost_paise else 0 end),0) as cost,
-      coalesce(sum(case when qty > 0 and last_cost_paise = 0 then 1 else 0 end),0) as no_cost
-    from items where active = 1`).get();
-  const attention = db.prepare(`select p.name, i.size, i.colour, i.qty, i.kind from items i join products p on p.id = i.product_id
-    where i.active = 1 and (i.qty < 0 or (i.kind = 'variant' and i.qty = 0)) order by i.qty, p.name limit 25`).all()
-    .map((r) => ({ name: r.name, descr: [r.size, r.colour].filter(Boolean).join(' · '), qty: r.qty }));
+  const stock = { ...stockTotals(db), attention: stockAttention(db, 25).items };
 
   const open = db.prepare(`select status, count(*) as n, coalesce(sum(total_paise),0) as value from orders where status not in ('delivered','cancelled') group by status`).all();
   const today = todayIST(now);
@@ -100,11 +143,9 @@ export function getReport(db, range, now = new Date()) {
 
   return {
     period: { from, to },
-    sales: {
-      bills: billStats.n, cancelled_bills: cancelled, gross_paise: billStats.gross, discount_paise: billStats.discount,
-      sales_paise: billStats.total, returns: returned.n, returns_paise: returned.total, net_sales_paise: billStats.total - returned.total,
-    },
+    sales,
     money,
+    staff: staffSales(db, from, to),
     gst: {
       output_by_rate: byRate, output_total: output, hsn,
       purchases: { bills: purchases.n, taxable_paise: purchases.taxable, gst_paise: purchases.gst, adjustment_paise: purchases.adjustment, total_paise: purchases.total },
@@ -112,9 +153,48 @@ export function getReport(db, range, now = new Date()) {
       output_tax_paise: outputTax, input_tax_paise: inputTax, net_payable_paise: outputTax - inputTax,
     },
     daily, top, categories, damaged,
-    stock: { items: stock.items, units: stock.units, retail_paise: stock.retail, cost_paise: stock.cost, items_without_cost: stock.no_cost, attention },
+    stock,
     dues: { ...receivableTotals(db), ...payableTotals(db) },
     stitching: { open: open.map((r) => ({ status: r.status, orders: r.n, value_paise: r.value })), overdue, advances_held_paise: advances },
+  };
+}
+
+
+// ---------- the admin Home screen: how the shop is doing right now ----------
+
+export function getDashboard(db, now = new Date()) {
+  const today = todayIST(now), yesterday = addDays(today, -1), weekFrom = addDays(today, -6), monthFrom = today.slice(0, 8) + '01';
+  const t = salesTotals(db, today, today), y = salesTotals(db, yesterday, yesterday), w = salesTotals(db, weekFrom, today), m = salesTotals(db, monthFrom, today);
+
+  // seven bars, oldest first, with zero for days nothing happened (same measure as the totals, so the bars add up to the week)
+  const soldBy = Object.fromEntries(db.prepare(`select ${day('created_at')} as d, sum(total_paise) as n from bills where status = 'active' and ${day('created_at')} between ? and ? group by d`).all(weekFrom, today).map((r) => [r.d, r.n]));
+  const backBy = Object.fromEntries(db.prepare(`select ${day('created_at')} as d, sum(total_paise) as n from credit_notes where ${day('created_at')} between ? and ? group by d`).all(weekFrom, today).map((r) => [r.d, r.n]));
+  const days = Array.from({ length: 7 }, (_, i) => addDays(weekFrom, i)).map((d) => ({ date: d, net_sales_paise: (soldBy[d] ?? 0) - (backBy[d] ?? 0) }));
+
+  const open = listOrders(db, { scope: 'active' }, now);
+  const overdue = open.filter((o) => o.overdue);
+  const ready = open.filter((o) => o.status === 'ready');
+  const owing = listCustomers(db, '').filter((c) => c.balance_paise > 0);
+  const slim = (o) => ({ id: o.id, order_no: o.order_no, customer_name: o.customer_name, due_date: o.due_date, status: o.status, summary: o.summary, balance_paise: o.balance_paise });
+
+  return {
+    today,
+    sales: {
+      today: { bills: t.bills, sales_paise: t.sales_paise, returns: t.returns, returns_paise: t.returns_paise, net_sales_paise: t.net_sales_paise },
+      yesterday: { bills: y.bills, net_sales_paise: y.net_sales_paise },
+      week: { bills: w.bills, net_sales_paise: w.net_sales_paise, days },
+      month: { bills: m.bills, net_sales_paise: m.net_sales_paise },
+    },
+    collected_today: moneyByMethod(db, today, today),
+    attention: {
+      out_of_stock: stockAttention(db, 8),
+      overdue_orders: { count: overdue.length, orders: overdue.slice(0, 8).map(slim) },
+      ready_orders: { count: ready.length, orders: ready.slice(0, 8).map(slim) },
+      customers_owing: { count: owing.length, top: owing.slice(0, 5).map((c) => ({ id: c.id, name: c.name, mobile: c.mobile, balance_paise: c.balance_paise })) },
+    },
+    dues: { ...receivableTotals(db), ...payableTotals(db) },
+    stock: stockTotals(db),
+    staff: { today: staffSales(db, today, today), month: staffSales(db, monthFrom, today) },
   };
 }
 

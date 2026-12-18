@@ -17,7 +17,7 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- tabs
-const TABS = ['bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity'];
+const TABS = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity'];
 const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' }; // screens reached from another tab keep that tab lit
 let settings = {};
 function show(tab) {
@@ -32,6 +32,7 @@ function show(tab) {
   if (tab === 'reports') loadReport();
   if (tab === 'dues') loadDues();
   if (tab === 'shop') loadShop();
+  if (tab === 'home') loadHome();
   if (tab === 'users') loadUsers();
   if (tab === 'activity') loadActivity();
 }
@@ -959,7 +960,10 @@ async function loadReport() {
       <a href="api/reports/sales-register.csv?${q}"><button class="ghost">Sales register</button></a>
       <a href="api/reports/purchase-register.csv?${q}"><button class="ghost">Purchase register</button></a></div>`);
 
-  $('rpBody').innerHTML = sales + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
+  const staff = r.staff.length ? sec('Sales by person', `<table class="t">${thead(['Person', 'Bills', 'Sales', 'Returns', 'Net'])}
+    ${r.staff.map((x) => trow([esc(x.name), x.bills, rp(x.sales_paise), x.returns_paise ? '−' + rp(x.returns_paise) : '–', rp(x.net_paise)])).join('')}</table>`, 'A return counts for the person who handled it') : '';
+
+  $('rpBody').innerHTML = sales + staff + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
 }
 
 
@@ -1033,4 +1037,68 @@ async function loadActivity() {
       <div class="muted">${esc(r.user_name || 'Not signed in')}${r.detail ? ' · ' + esc(r.detail) : ''}</div></div>`;
   }).join('') : '<p class="muted">Nothing yet.</p>';
 }
+
+// ================= ADMIN HOME =================
+let hmData = null, hmStaffRange = 'today';
+const dayName = (iso, opt) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', opt);
+async function loadHome() {
+  try { hmData = await api('api/dashboard'); } catch (e) { return msg($('hmMsg'), esc(e.message)); }
+  msg($('hmMsg'), '');
+  const d = hmData, t = d.sales.today, y = d.sales.yesterday, w = d.sales.week, m = d.sales.month;
+  $('hmDate').textContent = dayName(d.today, { weekday: 'long', day: 'numeric', month: 'short' });
+  const bills = (n) => `${n} bill${n === 1 ? '' : 's'}`;
+
+  $('hmToday').innerHTML = `<div class="muted">Sales today</div><div class="big">${rp(t.net_sales_paise)}</div>
+    <div class="muted">${bills(t.bills)}${t.returns ? ` · ${rp(t.returns_paise)} returned` : ''}</div>
+    <div class="muted" style="margin-top:4px">Yesterday, whole day: ${rp(y.net_sales_paise)} (${bills(y.bills)})</div>`;
+
+  const label = { cash: 'Cash', upi: 'UPI', card: 'Card', bank: 'Bank transfer' };
+  const paidOut = d.collected_today.reduce((a, x) => a + x.paid_to_suppliers_paise, 0);
+  const inRows = d.collected_today.filter((x) => x.received_paise || x.refunded_paise);
+  $('hmCollected').innerHTML = `<div class="muted">Money in today</div>` + (inRows.length
+    ? inRows.map((x) => `<div class="row" style="margin-top:6px"><span>${label[x.method]}</span><span><strong>${rp(x.received_paise)}</strong>${x.refunded_paise ? ` <span class="muted">· ${rp(x.refunded_paise)} refunded</span>` : ''}</span></div>`).join('')
+    : '<div class="muted" style="margin-top:6px">Nothing yet.</div>')
+    + (paidOut ? `<div class="muted" style="margin-top:8px">Paid to suppliers today: ${rp(paidOut)}</div>` : '');
+
+  const max = Math.max(1, ...w.days.map((x) => Math.abs(x.net_sales_paise)));
+  $('hmBars').innerHTML = w.days.map((x) => `<div class="col ${x.date === d.today ? 'today' : ''} ${x.net_sales_paise < 0 ? 'neg' : ''}" title="${esc(dayName(x.date, { day: 'numeric', month: 'short' }))}: ${rp(x.net_sales_paise)}">
+    <div class="b" style="height:${Math.max(2, Math.round(Math.abs(x.net_sales_paise) / max * 70))}px"></div><div>${esc(dayName(x.date, { weekday: 'narrow' }))}</div></div>`).join('');
+  $('hmPeriods').innerHTML = `<div><div class="muted">This week</div><strong>${rp(w.net_sales_paise)}</strong><div class="muted">${bills(w.bills)}</div></div>
+    <div><div class="muted">This month</div><strong>${rp(m.net_sales_paise)}</strong><div class="muted">${bills(m.bills)}</div></div>`;
+
+  const a = d.attention, parts = [];
+  const late = (due) => Math.max(1, Math.round((new Date(d.today) - new Date(due)) / 86400000));
+  if (a.overdue_orders.count) parts.push(`<div class="card"><div class="row"><strong class="low">${a.overdue_orders.count} stitching order${a.overdue_orders.count === 1 ? '' : 's'} late</strong><button class="ghost" data-go="orders">Open orders</button></div>
+    ${a.overdue_orders.orders.slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px">${esc(o.order_no)} · ${esc(o.customer_name || 'Customer')} · ${late(o.due_date)} day${late(o.due_date) === 1 ? '' : 's'} late</div>`).join('')}</div>`);
+  if (a.ready_orders.count) parts.push(`<div class="card"><div class="row"><strong>${a.ready_orders.count} order${a.ready_orders.count === 1 ? '' : 's'} ready for pickup</strong><button class="ghost" data-go="orders">Open orders</button></div>
+    ${a.ready_orders.orders.slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px">${esc(o.order_no)} · ${esc(o.customer_name || 'Customer')}${o.balance_paise > 0 ? ' · balance ' + rp(o.balance_paise) : ''}</div>`).join('')}</div>`);
+  if (a.out_of_stock.count) parts.push(`<div class="card"><div class="row"><strong class="low">${a.out_of_stock.count} item${a.out_of_stock.count === 1 ? '' : 's'} out of stock</strong><button class="ghost" data-go="stock">Open stock</button></div>
+    ${a.out_of_stock.items.slice(0, 4).map((i) => `<div class="muted" style="margin-top:4px">${esc(i.name)}${i.descr ? ' · ' + esc(i.descr) : ''}${i.qty < 0 ? ' · counted ' + i.qty : ''}</div>`).join('')}</div>`);
+  if (a.customers_owing.count) parts.push(`<div class="card"><div class="row"><strong>Customers owe ${rp(d.dues.customers_owe_paise)}</strong><button class="ghost" data-go="dues">Open dues</button></div>
+    ${a.customers_owing.top.slice(0, 3).map((c) => `<div class="row muted" style="margin-top:4px"><span>${esc(c.name || c.mobile)}</span><span>${rp(c.balance_paise)}</span></div>`).join('')}</div>`);
+  if (d.dues.owed_to_suppliers_paise > 0) parts.push(`<div class="card"><div class="row"><strong>You owe suppliers ${rp(d.dues.owed_to_suppliers_paise)}</strong><button class="ghost" data-go="dues-suppliers">Open</button></div></div>`);
+  $('hmAttention').innerHTML = parts.join('') || '<p class="muted">All clear: nothing late, nothing out of stock, nobody owing.</p>';
+
+  drawHomeStaff();
+  const s = d.stock;
+  $('hmStock').innerHTML = `<div class="muted">Stock on the shelf</div><div class="row" style="margin-top:4px"><strong>${s.units} pieces</strong><span class="muted">${s.items} items</span></div>
+    <div class="row muted" style="margin-top:4px"><span>At selling price</span><span>${rp(s.retail_paise)}</span></div>
+    <div class="row muted"><span>At cost</span><span>${s.cost_paise || !s.items_without_cost ? rp(s.cost_paise) : 'not recorded yet'}</span></div>`;
+}
+function drawHomeStaff() {
+  $('hmStaffToday').classList.toggle('on', hmStaffRange === 'today'); $('hmStaffMonth').classList.toggle('on', hmStaffRange === 'month');
+  const rows = hmData ? hmData.staff[hmStaffRange] : [];
+  $('hmStaff').innerHTML = rows.length ? `<table class="t">${rows.map((x) => `<tr><td>${esc(x.name)}<div class="muted">${x.bills} bill${x.bills === 1 ? '' : 's'}${x.returns ? ` · ${x.returns} return${x.returns === 1 ? '' : 's'}` : ''}</div></td><td><strong>${rp(x.net_paise)}</strong></td></tr>`).join('')}</table>`
+    : `<div class="muted">No sales ${hmStaffRange === 'today' ? 'today' : 'this month'} yet.</div>`;
+}
+$('hmStaffToday').onclick = () => { hmStaffRange = 'today'; drawHomeStaff(); };
+$('hmStaffMonth').onclick = () => { hmStaffRange = 'month'; drawHomeStaff(); };
+$('hmReports').onclick = () => show('reports');
+$('hmAttention').onclick = (e) => {
+  const go = e.target.dataset.go;
+  if (!go) return;
+  if (go === 'dues-suppliers') { show('dues'); pane('sup'); } else show(go);
+};
+
 drawAccount();
+if (isAdmin()) show('home'); // an admin lands on how the shop is doing; billers land on the billing screen

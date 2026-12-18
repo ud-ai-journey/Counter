@@ -51,7 +51,7 @@ async function seeded(options) {
 test('every route is locked the way its table says, so a new route cannot be left open by accident', async () => {
   const s = await seeded();
   const concrete = (p) => p.replace(/\\\//g, '/').replace(/[\^$]/g, '').replace('(\\d+)', '1').replace('([\\w-]+)', 'abc')
-    .replace('(sales-register|purchase-register|gst-summary)', 'gst-summary').replace('\\.csv', '.csv');
+    .replace('(sales-register|purchase-register|gst-summary)', 'gst-summary').replace(/\\\./g, '.');
   const anon = s.browser();
   const counts = { public: 0, user: 0, admin: 0 };
   for (const r of s.server.routes) {
@@ -337,4 +337,35 @@ test('no page or script asks for an address from the site root (that would break
     });
   }
   assert.deepEqual(hits, []);
+});
+
+test('the admin can download a full backup; it holds the shop data but never passwords or sign-in tokens', async () => {
+  const s = await seeded();
+  await s.biller.post('/api/bills', { client_key: 'b1', customer: { mobile: '9876543210', name: 'Asha' }, lines: [{ item_id: s.item.id, qty: 1 }], payments: [{ method: 'cash', amount: 2000 }] });
+  assert.equal((await s.biller.get('/api/backup.json')).status, 403);
+  const r = await s.owner.get('/api/backup.json');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /attachment; filename="tillo-backup-\d{4}-\d{2}-\d{2}\.json"/);
+  const b = r.data;
+  assert.equal(b.app, 'tillo');
+  assert.equal(b.tables.bills.length, 1); assert.equal(b.tables.customers[0].name, 'Asha'); assert.equal(b.tables.items.length, 1);
+  assert.ok(!('sessions' in b.tables));
+  const text = JSON.stringify(b);
+  for (const secret of ['pw_hash', 'pbkdf2', 'correct horse', 'blouse-2026', 'token_hash']) assert.ok(!text.includes(secret), `backup leaked ${secret}`);
+  assert.ok((await s.owner.get('/api/audit')).data.some((l) => l.action === 'export' && /full backup/.test(l.detail)));
+  await s.close();
+});
+
+test('the dashboard is for admins, and a delivered order counts as the sale of whoever delivered it', async () => {
+  const s = await seeded({ now: () => Date.now() }); // the bills below are stamped with the real date, so the dashboard must read the real date too
+  assert.equal((await s.biller.get('/api/dashboard')).status, 403);
+  assert.equal((await s.browser().get('/api/dashboard')).status, 401);
+  const o = (await s.biller.post('/api/orders', { client_key: 'o1', customer: { mobile: '9848012345', name: 'Lakshmi' }, due_date: '2099-01-01', lines: [{ garment: 'Blouse', price: 800 }] })).data;
+  await s.biller.post(`/api/orders/${o.id}/status`, { status: 'ready' });
+  const done = (await s.biller.post(`/api/orders/${o.id}/deliver`, { payments: [{ method: 'cash', amount: 800 }] })).data;
+  const priya = s.db.prepare("select id from users where username = 'priya'").get().id;
+  assert.equal(s.db.prepare('select created_by from bills where id = ?').get(done.bill.id).created_by, priya);
+  const d = (await s.owner.get('/api/dashboard')).data;
+  assert.deepEqual(d.staff.today.map((x) => [x.name, x.bills, x.sales_paise]), [['Priya', 1, 80000]]);
+  await s.close();
 });

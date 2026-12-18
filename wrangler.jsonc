@@ -1,0 +1,30 @@
+{
+  // Tillo on Cloudflare. See DEPLOY.md for the steps.
+  "name": "tillo",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The app's pages, scripts and images. The Worker answers first so it can add the <base> tag for sub-path hosting.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+
+  // One Durable Object (with its own SQLite database) per shop.
+  "durable_objects": { "bindings": [{ "name": "SHOP", "class_name": "ShopDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShopDO"] }],
+
+  "vars": {
+    "BASE_PATH": "",            // "/tillo" to serve from fawlabs.in/tillo; leave empty for a subdomain such as tillo.fawlabs.in
+    "COOKIE_SECURE": "1",       // sign-in cookie only over https
+    "TRUST_PROXY": "1",         // Cloudflare tells us the visitor's real address
+    "PBKDF2_ITERATIONS": "100000"
+  },
+  // Secrets are not stored here. Set them with:  npx wrangler secret put SETUP_CODE
+
+  "observability": { "enabled": true }
+}

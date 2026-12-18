@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { tx } from './db.mjs';
+const randomUUID = () => crypto.randomUUID();
+import { tx } from './dbcore.mjs';
 import { toPaise, splitInclusive, splitTax, allocate, financialYear, stamp } from './money.mjs';
 
 export class Bad extends Error {}

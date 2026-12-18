@@ -181,3 +181,19 @@ test('the activity log records who did what and never holds a password or token'
   assert.ok(log[0].id > log[log.length - 1].id); // newest first
   assert.equal(auth.listAudit(db, { limit: 2 }).length, 2);
 });
+
+test('raising the hashing strength upgrades a password the next time its owner signs in', async () => {
+  const { db } = await shop();
+  const before = db.prepare("select pw_hash from users where username = 'owner'").get().pw_hash;
+  assert.equal(auth.hashStrength(before), 100_000);
+  try {
+    assert.equal(auth.configureAuth({ iterations: 150_000 }), 150_000);
+    assert.ok((await auth.login(db, { username: 'owner', password: 'correct horse' }, T0)).token); // still works with the old hash
+    const after = db.prepare("select pw_hash from users where username = 'owner'").get().pw_hash;
+    assert.equal(auth.hashStrength(after), 150_000);
+    assert.ok((await auth.login(db, { username: 'owner', password: 'correct horse' }, T0)).token); // and with the new one
+    await denied(auth.login(db, { username: 'owner', password: 'wrong wrong' }, T0), 401);
+    assert.equal(auth.hashStrength(db.prepare("select pw_hash from users where username = 'owner'").get().pw_hash), 150_000); // a wrong password changes nothing
+    for (const bad of [5000, 'abc', 3_000_000, 12.5]) assert.throws(() => auth.configureAuth({ iterations: bad }), /PBKDF2_ITERATIONS/);
+  } finally { auth.configureAuth({ iterations: 100_000 }); }
+});

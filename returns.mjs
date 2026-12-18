@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { tx } from './db.mjs';
+const randomUUID = () => crypto.randomUUID();
+import { tx } from './dbcore.mjs';
 import { toPaise, splitInclusive, splitTax, financialYear, todayIST, stamp } from './money.mjs';
 import { Bad, createBill, getBill, getSettings, customerBalance } from './billing.mjs';
 

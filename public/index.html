@@ -48,6 +48,12 @@
   video { width:100%; border-radius:12px; background:#000; aspect-ratio:4/3; object-fit:cover; }
   .var { border-top:1px solid var(--line); margin-top:10px; padding-top:4px; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .bars7 { display:flex; align-items:flex-end; gap:6px; height:96px; margin:10px 0 12px; }
+  .bars7 .col { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; height:100%; font-size:11px; color:var(--muted); }
+  .bars7 .b { width:100%; background:var(--brand); border-radius:4px 4px 0 0; min-height:2px; }
+  .bars7 .col.today .b { background:var(--accent); } .bars7 .col.today { color:var(--ink); font-weight:600; }
+  .bars7 .col.neg .b { background:var(--bad); }
+  nav button { padding-left:0; padding-right:0; }
   .themes { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .themes button { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:12px; padding:10px; font:inherit; }
   .themes button.on { border-color:var(--brand); }
@@ -96,6 +102,20 @@
 </div>
 <header><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></header>
 <main>
+  <section id="home" hidden>
+    <div class="row"><h2 style="margin:0">Today</h2><span class="muted" id="hmDate"></span></div>
+    <div id="hmMsg"></div>
+    <div class="card" id="hmToday"></div>
+    <div class="card" id="hmCollected"></div>
+    <div class="card"><div class="muted">Last 7 days</div><div class="bars7" id="hmBars"></div><div class="grid2" id="hmPeriods"></div></div>
+    <h2 style="margin-top:20px">Needs attention</h2>
+    <div id="hmAttention"></div>
+    <div class="row" style="margin-top:20px"><h2 style="margin:0">Sales by person</h2><span><button class="ghost on" id="hmStaffToday">Today</button> <button class="ghost" id="hmStaffMonth">This month</button></span></div>
+    <div class="card" id="hmStaff"></div>
+    <div class="card" id="hmStock"></div>
+    <button class="primary" id="hmReports">Full reports and GST summary</button>
+  </section>
+
   <section id="bill">
     <div class="row"><h2 style="margin:0">Bill</h2><button class="ghost" id="goReturns">Return / exchange</button></div>
     <video id="video" playsinline muted hidden></video>
@@ -323,6 +343,9 @@
       <div><label>SAC code</label><input id="sSvcHsn" inputmode="numeric"></div>
     </div>
     <button class="primary" id="saveShop">Save</button>
+    <h2 style="margin-top:24px">Backup</h2>
+    <p class="muted">A copy of all your shop's data (bills, stock, customers, orders) as one file. Passwords and sign-in tokens are never included. Keep a copy somewhere safe now and then.</p>
+    <a href="api/backup.json" download><button class="ghost" style="width:100%">Download a full backup</button></a>
     </div>
     <p class="muted" style="text-align:center;margin-top:28px">Powered by <a href="https://fawlabs.in" target="_blank" rel="noopener">fawlabs.in</a></p>
   </section>
@@ -347,6 +370,7 @@
   </section>
 </main>
 <nav>
+  <button data-tab="home" data-admin>Home</button>
   <button data-tab="bill" class="on">Bill</button>
   <button data-tab="stock">Stock</button>
   <button data-tab="buy" data-admin>Buy</button>

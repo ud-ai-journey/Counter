@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { tx } from './db.mjs';
+import { tx } from './dbcore.mjs';
 import { Bad } from './billing.mjs';
 
 // Two roles. An admin (the owner, or one trusted manager) can do everything. A biller can bill, look things up,
@@ -15,7 +15,19 @@ const DAY = 24 * 60 * 60 * 1000;
 export const SESSION_MS = 30 * DAY;        // sliding: every day of use extends it
 export const LOCK_AFTER = 5;               // wrong passwords in a row
 export const LOCK_MS = 5 * 60 * 1000;
-const ITERATIONS = 100_000;                // the most Cloudflare Workers allows for PBKDF2; the count is stored per hash so it can be raised later
+// Password hashing cost. It is stored inside each hash, so it can be raised later: a password is re-hashed at the
+// strength currently set the next time that person signs in. (On Cloudflare's free plan a request may use 10 ms of CPU;
+// a paid plan allows far more, and then this can be raised to the 600,000 that OWASP recommends.)
+let ITERATIONS = 100_000;
+export function configureAuth({ iterations } = {}) {
+  if (iterations !== undefined && iterations !== '') {
+    const n = Number(iterations);
+    if (!Number.isInteger(n) || n < 10_000 || n > 2_000_000) throw new Error('PBKDF2_ITERATIONS must be a whole number from 10000 to 2000000');
+    ITERATIONS = n;
+  }
+  return ITERATIONS;
+}
+export const hashStrength = (stored) => Number(String(stored).split('$')[1]) || 0;
 
 // ---- crypto (passwords use WebCrypto, which Node and Cloudflare Workers both have)
 const enc = new TextEncoder();
@@ -118,6 +130,9 @@ export async function login(db, { username, password }, now = Date.now()) {
     throw wrong;
   }
   const token = b64(random(32));
+  if (hashStrength(u.pw_hash) < ITERATIONS) { // the setting was raised since this password was saved: upgrade it now, while we have the password
+    db.prepare('update users set pw_hash = ? where id = ?').run(await hashPassword(String(password)), u.id);
+  }
   tx(db, () => {
     db.prepare('update users set failed = 0, locked_until = 0, last_login_at = ? where id = ?').run(t, u.id);
     db.prepare('insert into sessions (token_hash, user_id, created_at, last_seen, expires_at) values (?,?,?,?,?)').run(sha256Sync(token), u.id, t, t, t + SESSION_MS);

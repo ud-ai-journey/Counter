@@ -4,9 +4,13 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.mjs",
     "start": "node server.mjs",
-    "backup": "node backup.mjs"
+    "backup": "node backup.mjs",
+    "dev:cloudflare": "wrangler dev --local",
+    "deploy": "wrangler deploy",
+    "test:worker": "node --test e2e/*.test.mjs",
+    "test:all": "npm test && npm run test:worker"
   },
   "keywords": [],
   "author": "",
@@ -16,5 +20,9 @@
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
     "jsbarcode": "^3.12.3"
+  },
+  "devDependencies": {
+    "miniflare": "^5.20261216.0",
+    "wrangler": "^4.176.0"
   }
 }
