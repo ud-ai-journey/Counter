@@ -60,6 +60,15 @@ More → Shop details → "Your logo". Pick a PNG or JPEG from the phone; it is 
 - It is kept in the shop's settings, so it is in the normal backup file. It is left out of the ordinary settings the pages read, so it does not slow every screen down.
 - The icon on the phone's home screen is not changed by this (it follows the theme colour).
 
+## Guides for shop owners (English and Telugu)
+
+Public pages, no sign-in needed (also linked under the sign-in form): `/guide` and `/guide-te` (the full guide, 14 parts with screenshots), `/features` and `/features-te` (a one-page sheet of what the app does). Each page has a **Download the PDF** button, and the four PDFs are in `public/download/` ready to send on WhatsApp. They include a QR code for `fawlabs.in/tillo`.
+
+- The words live in one file, `tools/guide-content.mjs`, with English and Telugu side by side. **Edit that file, never the HTML.** Then run `node tools/build-guides.mjs` (rebuilds the four pages and the QR) and `sh tools/make-pdfs.sh` (reprints the PDFs with Chrome; needs Google Chrome on the Mac).
+- Screenshots are in `public/guide-img/` (taken from a demo shop on a phone-size screen). If a screen changes, retake its picture.
+- Tests (`test/guide.test.mjs`) fail if: English and Telugu drift apart, a button name in bold is not in the app, a page is out of date with the content file, a page loads anything from outside, a picture is missing or unused, the QR is not the sign-in address, or a PDF is missing. The app's screens stay in English; the Telugu guide keeps the button names in English and translates the explanation.
+- The Telugu was written carefully but should be read once by a native Telugu speaker before wide use.
+
 ## Profit report (admin only)
 
 More → Reports → "Profit on goods", and a download ("Profit on goods") for your accountant.

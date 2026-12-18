@@ -215,7 +215,9 @@ async function loadStock() {
       <label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-pick="${i.id}" ${picked.has(i.id) ? 'checked' : ''}> Print label</label>
       <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}">
     </div>
-    ${i.kind === 'variant' ? `<div class="row" data-admin style="margin-top:8px"><button class="ghost" data-adj="${i.id}">Change stock</button></div>` : ''}`)).join('')
+    <div class="row" data-admin style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap">
+      ${i.kind === 'variant' ? `<button class="ghost" data-adj="${i.id}">Change stock</button>` : ''}
+      <button class="ghost" data-price="${i.id}" data-cur="${i.price}">Change price</button></div>`)).join('')
     : '<p class="muted">Nothing here yet. Add a product first.</p>';
 }
 $('list').onchange = (e) => {
@@ -225,6 +227,14 @@ $('list').onchange = (e) => {
   if (document.querySelector(`[data-pick="${id}"]`).checked) picked.set(id, copies); else picked.delete(id);
 };
 $('list').onclick = async (e) => {
+  if (e.target.dataset.price) { // a new selling price (with GST); bills already made keep the price they were made at
+    const next = prompt('New price with GST (₹)?', e.target.dataset.cur);
+    if (next === null || next.trim() === '') return;
+    if (!(Number(next) > 0)) return alert('Enter the price as a number, more than zero.');
+    try { await api(`api/items/${e.target.dataset.price}/price`, { method: 'PUT', body: { price: next.trim() } }); loadStock(); }
+    catch (err) { alert(err.message); }
+    return;
+  }
   const id = e.target.dataset.adj;
   if (!id) return;
   const delta = Number(prompt('Add or remove how many? Use a minus sign to remove, e.g. -2'));
@@ -1108,12 +1118,15 @@ $('addUser').onclick = async () => {
   } catch (err) { msg($('userMsg'), esc(err.message)); }
 };
 
-const LOG_NAMES = { login: 'Signed in', logout: 'Signed out', login_failed: 'Failed sign-in', login_locked: 'Locked after wrong passwords', setup: 'Shop set up', user_created: 'Person added', user_changed: 'Person changed', password_reset: 'Password reset by admin', password_changed: 'Password changed', export: 'Downloaded', change: 'Changed' };
+const LOG_NAMES = { login: 'Signed in', logout: 'Signed out', login_failed: 'Failed sign-in', login_locked: 'Locked after wrong passwords', setup: 'Shop set up', user_created: 'Person added', user_changed: 'Person changed', password_reset: 'Password reset by admin', password_changed: 'Password changed', export: 'Downloaded', change: 'Changed',
+  two_factor_on: 'Two-factor switched on', two_factor_off: 'Two-factor switched off', two_factor_reset: 'Two-factor cleared by an admin',
+  two_factor_error: 'Two-factor problem', recovery_codes_renewed: 'New recovery codes made', recovery_code_used: 'Recovery code used',
+  recovery_used: 'Locked-out admin recovered', recovery_failed: 'Wrong recovery key tried', recovery_denied: 'Recovery refused', recovery: 'Recovery' };
 async function loadActivity() {
   const rows = await api('api/audit?limit=200');
   $('activityList').innerHTML = rows.length ? rows.map((r) => {
     const t = new Date(r.at);
-    const bad = r.action === 'login_failed' || r.action === 'login_locked';
+    const bad = ['login_failed', 'login_locked', 'recovery_failed', 'recovery_denied', 'two_factor_error'].includes(r.action);
     return `<div class="card"><div class="row"><strong class="${bad ? 'low' : ''}">${esc(LOG_NAMES[r.action] || r.action)}</strong>
       <span class="muted">${t.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${t.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span></div>
       <div class="muted">${esc(r.user_name || 'Not signed in')}${r.detail ? ' · ' + esc(r.detail) : ''}</div></div>`;

@@ -769,3 +769,15 @@ test('invoice and credit-note pages explain a bad link in plain words instead of
     assert.doesNotMatch(html, /textContent = e\.message/, `${f} must not dump the raw error`);
   }
 });
+
+test('every kind of activity-log entry has a plain name on the Activity screen (no raw code words like two_factor_on)', () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  const actions = new Set();
+  for (const f of ['app.mjs', 'auth.mjs', 'billing.mjs', 'orders.mjs', 'returns.mjs', 'purchasing.mjs', 'logo.mjs']) {
+    for (const m of read(f).matchAll(/\baudit\(\s*db\s*,[^,]+,\s*'([a-z_]+)'/g)) actions.add(m[1]);
+  }
+  actions.add('change'); actions.add('export'); // written by the route table's notes
+  const names = read('public/app.js').match(/const LOG_NAMES = \{([\s\S]*?)\};/)[1];
+  const missing = [...actions].filter((a) => !new RegExp(`\\b${a}\\s*:`).test(names));
+  assert.deepEqual(missing, [], `these log entries would show a raw code word: ${missing.join(', ')}`);
+});
