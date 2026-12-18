@@ -829,9 +829,6 @@ function renderReturnSummary() {
   $('rtRefundHint').textContent = rtBill.customer
     ? 'Refund some or all now. Whatever you do not refund stays as store credit on their account.'
     : 'This was a walk-in sale with no customer record, so the full amount must be refunded now.';
-  if (!isAdmin() && Number.isFinite(Number(settings.biller_max_refund))) {
-    $('rtRefundHint').textContent += ` You can hand back at most ${rp(toPaise(settings.biller_max_refund))} at a time and ${rp(toPaise(settings.biller_max_refund_day))} a day. For more, ask an admin.`;
-  }
 }
 $('rtRefundBox').onclick = (e) => {
   if (!e.target.dataset.rfull) return;

@@ -145,7 +145,6 @@ project was built and tested with. You don't need `cf`.
 | `SETUP_CODE` (secret) | Needed once, to create the first admin |
 | `AUTH_SECRET` (secret) | Encrypts authenticator secrets; turns two-factor on. Keep a copy, never change it |
 | `RECOVERY_KEY` (secret) | Optional; 24+ characters; enables operator recovery of a locked-out admin |
-| `biller_max_refund`, `biller_max_refund_day` | Not environment settings: the owner sets them in the app (More → Shop details) |
 | `TENANT_ID` | Name of the shop this deployment serves (default `main`) |
 
 ## Trying it on your computer

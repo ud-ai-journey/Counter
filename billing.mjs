@@ -15,7 +15,7 @@ export function getSettings(db) {
 }
 
 export function saveSettings(db, body) {
-  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa', 'biller_max_refund', 'biller_max_refund_day'];
+  const allowed = ['shop_name', 'gstin', 'state', 'address', 'phone', 'invoice_prefix', 'service_hsn', 'service_gst_rate', 'return_days', 'theme', 'brand_color', 'tagline', 'require_2fa'];
   const days = Number(body.return_days ?? 0);
   if (!Number.isInteger(days) || days < 0 || days > 365) throw new Bad('Return period must be a whole number of days, 0 to 365');
   const rate = Number(body.service_gst_rate ?? 0);
@@ -24,11 +24,6 @@ export function saveSettings(db, body) {
   if (body.brand_color !== undefined && body.brand_color !== '' && !/^#[0-9a-fA-F]{6}$/.test(body.brand_color)) throw new Bad('Brand colour must look like #7a1f4d');
   if (body.tagline !== undefined && String(body.tagline).length > 60) throw new Bad('Tagline can be at most 60 characters');
   if (body.require_2fa !== undefined && !['admins', 'everyone'].includes(body.require_2fa)) throw new Bad('Two-factor policy must be admins or everyone');
-  for (const k of ['biller_max_refund', 'biller_max_refund_day']) {
-    if (body[k] === undefined) continue;
-    const n = Number(body[k]);
-    if (!['string', 'number'].includes(typeof body[k]) || String(body[k]).trim() === '' || !Number.isFinite(n) || n < 0 || n > 10_000_000) throw new Bad('Biller refund limits must be an amount in rupees, 0 or more');
-  }
   const prefix = String(body.invoice_prefix ?? 'INV').trim().toUpperCase();
   // Invoice numbers must stay within 16 characters: prefix + "/26-27/" + 5 digits.
   if (!/^[A-Z0-9]{1,4}$/.test(prefix)) throw new Bad('Invoice prefix must be 1 to 4 letters or digits');
@@ -69,8 +64,7 @@ function validatePayments(list) {
   });
 }
 
-// Discounts are the shop's own choice, so billers are not limited on them. (`actor` is accepted for callers that pass the signed-in user.)
-export function createBill(db, body, now = new Date(), actor) {
+export function createBill(db, body, now = new Date()) {
   const clientKey = String(body.client_key ?? '').trim();
   if (!clientKey) throw new Bad('Missing client_key (stops a double tap making two bills)');
   const again = db.prepare('select id from bills where client_key = ?').get(clientKey);

@@ -35,7 +35,7 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 |---|---|---|
 | Bill, look up items, find customers, take payments | ✓ | ✓ |
 | Stitching orders: create, update, deliver | ✓ | ✓ |
-| Returns and exchanges inside the return period | ✓ | ✓, up to the refund limits below |
+| Returns and exchanges inside the return period | ✓ | ✓ |
 | Give a discount on a bill or a delivered order | ✓ | ✓ |
 | Returns after the return period | ✓ | |
 | Cancel a bill, an order or a supplier bill | ✓ | |
@@ -46,12 +46,7 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 | Shop settings and look and feel | ✓ | |
 | Add people, reset passwords, see the activity log | ✓ | |
 
-**Biller limits** (fixed at the starting values below (₹2,000 a time, ₹10,000 a day), with no settings screen, to keep the app simple; the server enforces them and admins are never limited. The values live in the shop's settings under `biller_max_refund` and `biller_max_refund_day`, and the admin settings route accepts changes if one is ever needed):
-- *Discounts are not limited:* how much to knock off is the shop's own choice. A bill can never be discounted by more than its total.
-- *Money handed back:* at most an amount per return or exchange (default ₹2,000) and per biller per day (default ₹10,000, counted from midnight India time). Cash, UPI and card are added together, so splitting a refund across methods does not get round it. Credit left on the customer's account is not counted, as no money leaves.
-- A blocked attempt is written to the activity log with the person's name. For more than a limit allows, the admin does it signed in on their own phone. There is no way to approve from the biller's phone.
-- Billers cannot pick a GST rate for work (it is always the shop's rate), and nobody can bill work or an order's advance by a hand-made request to the bill route: work is billed only by delivering its order.
-- *Not covered:* discounts, and the price a biller types for stitching or embroidery is not checked (a small shop is better served by looking at the order list and Activity than by a price list to maintain).
+**Money rules.** Discounts and refunds are the shop's own choice, so billers are not limited on either (a discount can never be more than the bill, and a refund never more than the credit owed). The activity log records who made each bill and return, and the Home screen shows sales by person, so the owner can look. Two protections need no setup: billers cannot pick a GST rate for work (it is always the shop's rate), and nobody can bill work or an order's advance by a hand-made request to the bill route: work is billed only by delivering its order.
 
 The server enforces this. Every route is listed in `server.mjs` with who may use it; a route that is not listed does not exist.
 A test walks that table and checks each route for each kind of user.
@@ -125,6 +120,5 @@ The home-screen name and colour follow the shop (`/manifest.webmanifest`).
 - The first real deploy to Cloudflare (needs your login; see [DEPLOY.md](DEPLOY.md)). Everything is tested in Cloudflare's local runtime, not yet on the live service.
 - Many shops from one deployment: each shop already gets its own database, but there is no sign-up page, shop list or billing yet.
 - Spending a customer's advance or store credit as a payment at the counter (it is tracked and shown, but only settles in the ledger).
-- A discount limit for billers; a profit report.
 - Proper forms instead of pop-up prompts for a few actions (cancel reasons, supplier payment, stock change).
 - Camera scanning has not been tested on a real iPhone.

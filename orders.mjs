@@ -1,7 +1,6 @@
 import { tx } from './dbcore.mjs';
 import { toPaise, todayIST, stamp } from './money.mjs';
 import { Bad, createBill, getSettings, upsertCustomer } from './billing.mjs';
-import { restricted } from './limits.mjs';
 
 const FLOW = ['received', 'cutting', 'stitching', 'ready']; // delivered is reached only by delivering (which bills)
 const KINDS = ['stitching', 'embroidery', 'alteration', 'other'];
@@ -35,7 +34,8 @@ function nextOrderNo(db) {
   return `ST-${String(n).padStart(4, '0')}`;
 }
 
-// `actor` is the signed-in user taking the order; a biller's work is always taxed at the shop's rate. Left out, no limit applies.
+// `actor` is the signed-in user taking the order. A biller's work is always taxed at the shop's rate; only an admin can choose another. Left out (tests, internal use), no rule applies.
+const restricted = (actor) => !!actor && actor.role !== 'admin';
 export function createOrder(db, body, now = new Date(), actor) {
   const clientKey = String(body.client_key ?? '').trim();
   if (!clientKey) throw new Bad('Missing client_key (stops a double tap saving twice)');
@@ -160,7 +160,7 @@ export function addAdvance(db, id, body, now = new Date()) {
 }
 
 // Handing over makes the tax invoice, in the same numbered series as product bills. Advances are deducted.
-export function deliverOrder(db, id, body, now = new Date(), actor) {
+export function deliverOrder(db, id, body, now = new Date()) {
   return tx(db, () => {
     const o = db.prepare('select * from orders where id = ?').get(id);
     if (!o) throw new Bad('Order not found');
@@ -175,7 +175,7 @@ export function deliverOrder(db, id, body, now = new Date(), actor) {
       service_lines: lines.map((l) => ({
         name: `${l.garment} ${l.kind}`, descr: [l.descr, o.order_no].filter(Boolean).join(' · '), hsn: settings.service_hsn,
         qty: l.qty, price: l.price_paise / 100, gst_rate: l.gst_rate })),
-    }, now, actor);
+    }, now);
     db.prepare("update orders set status = 'delivered', bill_id = ? where id = ?").run(bill.id, id);
     db.prepare("insert into order_events (order_id, status) values (?, 'delivered')").run(id);
     return getOrder(db, id);

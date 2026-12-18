@@ -624,7 +624,7 @@ test('without an AUTH_SECRET nothing is required and nobody is locked out, and t
 const rupeesNum = (p) => p / 100;
 const billOf = (s, qty, extra = {}) => s.biller.post('/api/bills', { client_key: crypto.randomUUID(), lines: [{ item_id: s.item.id, qty }], payments: [{ method: 'cash', amount: 2000 * qty }], ...extra });
 
-test('discounts are the shop\'s own choice: a biller can give any discount, up to the whole bill and no more, on a bill or when delivering an order', async () => {
+test('discounts and refunds are the shop\'s own choice: a biller can give any discount up to the whole bill, and refund any return, with nothing blocked', async () => {
   const s = await seeded();                       // one saree costs ₹2,000
   assert.equal((await billOf(s, 1, { discount: 1000, payments: [{ method: 'cash', amount: 1000 }] })).status, 201, '50% off is allowed');
   assert.equal((await billOf(s, 1, { discount: 2000, payments: [] })).status, 201, 'a free item is allowed too');
@@ -633,64 +633,13 @@ test('discounts are the shop\'s own choice: a biller can give any discount, up t
   const o = (await s.biller.post('/api/orders', { client_key: 'od1', customer: { mobile: '9848012345', name: 'Lakshmi' }, due_date: '2099-01-01', lines: [{ garment: 'Blouse', price: 800 }] })).data;
   await s.biller.post(`/api/orders/${o.id}/status`, { status: 'ready' });
   assert.equal((await s.biller.post(`/api/orders/${o.id}/deliver`, { discount: 300, payments: [{ method: 'cash', amount: 500 }] })).status, 200);
+  // a big refund by a biller goes through too
+  const sale = (await billOf(s, 3)).data;                                  // ₹6,000 in cash
+  const refund = await s.biller.post('/api/returns', { client_key: crypto.randomUUID(), bill_id: sale.id, reason: 'Faulty', lines: [{ bill_line_id: sale.lines[0].id, qty: 3, condition: 'resalable' }], refunds: [{ method: 'cash', amount: 6000 }] });
+  assert.equal(refund.status, 201, 'no refund limit');
   const log = (await s.owner.get('/api/audit')).data; assert.equal((log.rows ?? log).filter((r) => r.action === 'limit').length, 0, 'nothing was blocked');
-  assert.equal((await s.owner.put('/api/settings', { biller_max_discount_pct: 5 })).status, 200, 'an old setting is just ignored');
-  assert.equal((await billOf(s, 1, { discount: 1000, payments: [{ method: 'cash', amount: 1000 }] })).status, 201);
 });
 
-test('refund limit settings: bad values are refused, good ones are kept', async () => {
-  const s = await seeded();
-  for (const bad of [-5, 'abc', '', null, true, [5]]) assert.equal((await s.owner.put('/api/settings', { biller_max_refund: bad })).status, 400);
-  for (const bad of [-5, 'abc', '', null]) assert.equal((await s.owner.put('/api/settings', { biller_max_refund_day: bad })).status, 400);
-  assert.equal((await s.owner.get('/api/settings')).data.biller_max_refund, '2000', 'refused values changed nothing');
-  assert.equal((await s.owner.put('/api/settings', { biller_max_refund: 3000 })).status, 200);
-  assert.equal((await s.owner.get('/api/settings')).data.biller_max_refund, '3000');
-});
-
-test('biller refund limit: too much money back is refused whole, store credit and smaller refunds are fine, and exchanges are held to it too', async () => {
-  const s = await seeded();                       // default: ₹2,000 at a time
-  const bill = (await billOf(s, 3)).data;         // ₹6,000 paid in cash
-  const line = bill.lines[0].id;
-  const back = (qty, amount, extra = {}) => s.biller.post('/api/returns', { client_key: crypto.randomUUID(), bill_id: bill.id, reason: 'Does not fit',
-    lines: [{ bill_line_id: line, qty, condition: 'resalable' }], refunds: amount ? [{ method: 'cash', amount }] : [], ...extra });
-  const stock = () => s.db.prepare('select qty from items where id = ?').get(s.item.id).qty;
-  const before = stock();
-  const refused = await back(2, 4000);
-  assert.equal(refused.status, 403); assert.equal(refused.data.code, 'limit'); assert.match(refused.data.error, /at most ₹2,000 at a time/);
-  assert.equal(stock(), before, 'a refused return puts nothing back on the shelf');
-  assert.equal(s.db.prepare('select count(*) as n from credit_notes').get().n, 0);
-  assert.equal(s.db.prepare('select count(*) as n from refunds').get().n, 0);
-  // a split across cash and UPI is one refund, so it cannot be used to get round the limit
-  assert.equal((await back(2, 0, { refunds: [{ method: 'cash', amount: 1500 }, { method: 'upi', amount: 2500 }] })).status, 403);
-  assert.equal((await back(1, 2000)).status, 201);
-  // exchange: returning one saree for another worth less, refunding the difference
-  const cheap = (await s.owner.post('/api/products', { name: 'Dupatta', kind: 'variant', variants: [{ price: 500, qty: 5, size: 'Free', colour: 'Red' }] })).data[0];
-  const exchange = (who) => who.post('/api/exchanges', { client_key: crypto.randomUUID(), bill_id: bill.id, reason: 'Wrong colour',
-    lines: [{ bill_line_id: line, qty: 2, condition: 'resalable' }], refunds: [{ method: 'cash', amount: 3500 }],
-    new_bill: { lines: [{ item_id: cheap.id, qty: 1 }], payments: [] } });          // ₹4,000 back for a ₹500 item: ₹3,500 in cash
-  const ex = await exchange(s.biller);
-  assert.equal(ex.status, 403); assert.equal(ex.data.code, 'limit', 'an exchange cannot be used to get round the refund limit');
-  assert.equal(s.db.prepare('select count(*) as n from credit_notes').get().n, 1, 'nothing of the refused exchange was saved');
-  assert.equal(s.db.prepare('select qty from items where id = ?').get(cheap.id).qty, 5, 'the new item was not sold');
-  // the owner has no limit
-  assert.equal((await exchange(s.owner)).status, 201);
-  assert.equal(rupeesNum(s.db.prepare('select coalesce(sum(amount_paise),0) as n from refunds').get().n), 2000 + 3500);
-});
-
-test('biller refund limit: a daily total stops many small refunds adding up', async () => {
-  const s = await seeded();
-  assert.equal((await s.owner.put('/api/settings', { biller_max_refund: 2000, biller_max_refund_day: 3000 })).status, 200);
-  const bill = (await billOf(s, 3)).data, line = bill.lines[0].id;
-  const back = () => s.biller.post('/api/returns', { client_key: crypto.randomUUID(), bill_id: bill.id, reason: 'x',
-    lines: [{ bill_line_id: line, qty: 1, condition: 'resalable' }], refunds: [{ method: 'cash', amount: 2000 }] });  // a walk-in gets the whole ₹2,000 back
-  assert.equal((await back()).status, 201);
-  const second = await back();
-  assert.equal(second.status, 403); assert.match(second.data.error, /at most ₹3,000 in a day.*refunded ₹2,000 today/);
-  assert.equal((await s.owner.put('/api/settings', { biller_max_refund_day: 4000 })).status, 200);
-  assert.equal((await back()).status, 201, 'the owner raising the day total lets it through');
-});
-
-// ---- minimum prices for stitching and embroidery work
 const order = (who, garment, price, extra = {}) => who.post('/api/orders', { client_key: crypto.randomUUID(), customer: { mobile: '9848012345', name: 'Lakshmi' },
   due_date: '2099-01-01', lines: [{ kind: 'stitching', garment, price, ...extra }] });
 
