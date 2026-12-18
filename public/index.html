@@ -87,7 +87,9 @@
   .msg.ok { background:var(--ok-soft); color:var(--ok); }
   video { width:100%; border-radius:16px; background:#000; aspect-ratio:4/3; object-fit:cover; }
   .var { border-top:1px solid var(--line); margin-top:10px; padding-top:4px; }
-  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .grid2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
+  .grid2 > * { min-width:0; }   /* a date box or dropdown never forces its column wider than the screen allows (small phones) */
+  input[type=date], select { min-width:0; max-width:100%; }
   .dot { width:10px; height:10px; border-radius:50%; display:inline-block; margin-right:8px; background:var(--muted); }
   .dot.cash { background:var(--accent); } .dot.upi { background:var(--secondary); } .dot.card { background:var(--brand); }
   .av { width:38px; height:38px; flex:none; border-radius:50%; display:grid; place-items:center; font-weight:800; background:var(--secondary-soft); color:var(--secondary-text); }

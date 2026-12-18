@@ -1,5 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { openDb } from '../db.mjs';
 import { createServer } from '../server.mjs';
 import { listAudit } from '../auth.mjs';
@@ -737,4 +738,34 @@ test('logo: bad pictures are refused over the wire and change nothing; a request
   // a stored type that is not a picture is never served
   s.db.prepare("update settings set value = 'text/html' where key = 'logo_type'").run();
   assert.equal((await s.browser().get('/api/logo')).status, 404);
+});
+
+test('a mistyped address shows a small page with a way back (not raw code), while addresses under /api keep their plain answers', async () => {
+  const s = await boot();
+  const anon = s.browser();
+  const page = await anon.get('/this-page-does-not-exist');
+  assert.equal(page.status, 404);
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  assert.match(page.data, /That page was not found/); assert.match(page.data, /href="\/"/);
+  assert.doesNotMatch(page.data, /"error"/, 'no raw JSON on a page a person sees');
+  assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(!page.data.includes('<script'), 'the page runs no script');
+  const api = await anon.get('/api/this-does-not-exist');
+  assert.equal(api.status, 404); assert.deepEqual(api.data, { error: 'Not found' });
+  assert.equal((await anon.get('/.env')).status >= 400, true);
+  await s.close();
+  // under a sub-path the way back goes to the sub-path
+  const t = await boot({ env: { BASE_PATH: '/tillo' } });
+  const sub = await t.browser().get('/tillo/nothing-here');
+  assert.equal(sub.status, 404); assert.match(sub.data, /href="\/tillo\/"/);
+  await t.close();
+});
+
+test('invoice and credit-note pages explain a bad link in plain words instead of showing a bare code word', () => {
+  for (const f of ['invoice.html', 'creditnote.html']) {
+    const html = readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+    assert.match(html, /link is not working/, f);
+    assert.match(html, /ask the shop to send it again/i, f);
+    assert.doesNotMatch(html, /textContent = e\.message/, `${f} must not dump the raw error`);
+  }
 });

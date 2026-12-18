@@ -7,8 +7,10 @@ const abs = (p) => new URL(p, document.baseURI).href;
 const toPaise = (v) => Math.round(Number(v || 0) * 100);
 
 async function api(path, opts) {
-  const res = await fetch(path, opts && { ...opts, headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts.body) });
-  const data = await res.json();
+  let res;
+  try { res = await fetch(path, opts && { ...opts, headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts.body) }); }
+  catch (e) { throw new Error('No connection. Check your signal and try again.'); }   // not the browser's own wording ("Failed to fetch")
+  const data = await res.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
   if ((res.status === 401 && data.code === 'auth') || (res.status === 403 && (data.code === 'needs_2fa' || data.code === 'must_change_password'))) { location.reload(); throw new Error('Please sign in again'); }
   if (!res.ok) throw new Error(data.error || 'Something went wrong');
   return data;
@@ -170,7 +172,7 @@ $('mobile').oninput = () => {
 $('saveBill').onclick = async () => {
   const payments = [['cash', 'payCash'], ['upi', 'payUpi'], ['card', 'payCard']]
     .filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
-  $('saveBill').disabled = true;
+  $('saveBill').disabled = true; msg($('billMsg'), '');
   try {
     const bill = await api('api/bills', { method: 'POST', body: {
       client_key: billKey, lines: cart.map((l) => ({ item_id: l.item.id, qty: l.qty })), discount: $('disc').value || 0,
@@ -506,7 +508,7 @@ $('bLines').onclick = (e) => {
 for (const id of ['bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).oninput = renderBuyTotals;
 
 $('bSave').onclick = async () => {
-  $('bSave').disabled = true;
+  $('bSave').disabled = true; msg($('bSaveMsg'), '');
   const payments = [['cash', 'bCash'], ['upi', 'bUpi'], ['card', 'bCard'], ['bank', 'bBank']]
     .filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
   try {
@@ -719,7 +721,7 @@ $('onMobile').oninput = () => {
 
 $('onSave').onclick = async () => {
   const payments = [['cash', 'onCash'], ['upi', 'onUpi'], ['card', 'onCard']].filter(([, id]) => toPaise($(id).value) > 0).map(([method, id]) => ({ method, amount: $(id).value }));
-  $('onSave').disabled = true;
+  $('onSave').disabled = true; msg($('onSaveMsg'), '');
   try {
     const o = await api('api/orders', { method: 'POST', body: {
       client_key: onKey, customer: { mobile: $('onMobile').value, name: $('onName').value }, due_date: $('onDue').value, trial_date: $('onTrial').value,
@@ -880,7 +882,7 @@ $('rtSave').onclick = async () => {
   const lines = Object.entries(rtSel).filter(([, v]) => Number(v.qty) > 0).map(([id, v]) => ({ bill_line_id: Number(id), qty: Number(v.qty), condition: v.condition }));
   const base = { client_key: rtKey, bill_id: rtBill.id, reason: $('rtReason').value, lines, late_ok: rtLate,
     refunds: $('rtRefundBox').hidden ? [] : pick([['cash', 'rfCash'], ['upi', 'rfUpi'], ['card', 'rfCard']]) };
-  $('rtSave').disabled = true;
+  $('rtSave').disabled = true; msg($('rtSaveMsg'), '');
   try {
     let cn, bill = null;
     if (rtMode === 'exchange') {

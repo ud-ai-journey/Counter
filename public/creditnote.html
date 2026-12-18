@@ -49,7 +49,7 @@ fetch('api/credit-note/' + encodeURIComponent(token)).then(async (res) => {
       ${c.store_credit_paise > 0 ? `<div><strong>Kept as store credit</strong><strong>${r(c.store_credit_paise)}</strong></div>` : ''}</div>
     <p class="muted" style="margin-top:16px">Reason: ${esc(c.reason)}. Tax reversed: ${inter ? 'IGST ' + r(c.igst_paise) : 'CGST ' + r(c.cgst_paise) + ' + SGST ' + r(c.sgst_paise)}.</p>
     <button onclick="print()">Print</button>`;
-}).catch((e) => { document.getElementById('page').textContent = e.message; });
+}).catch((e) => { document.getElementById('page').innerHTML = '<div style="padding:28px 12px;text-align:center"><h2 style="margin:0 0 6px">This credit note link is not working</h2><p class="muted" style="margin:0">It may have been copied wrongly or removed. Please ask the shop to send it again.</p></div>'; });
 </script>
 </body>
 </html>

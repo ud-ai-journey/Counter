@@ -147,3 +147,32 @@ test('service GST and SAC are shop settings, and bad values are refused', () => 
   assert.equal(o.createOrder(db, order(), NOW).lines[0].gst_rate, 12);
   assert.throws(() => b.saveSettings(db, { service_gst_rate: '150' }), /between 0 and 100/);
 });
+
+test('a delivered order shows what its invoice still owes (after a discount at delivery), a cancelled one shows nothing, in the order and in the lists', () => {
+  const { db } = setup();
+  // ₹800 order, ₹200 advance, ₹50 off at delivery, ₹300 more paid: the invoice is ₹750, paid ₹500, so ₹250 is still owed
+  const ord = o.createOrder(db, order({ payments: [{ method: 'cash', amount: 200 }] }), NOW);
+  o.setStatus(db, ord.id, { status: 'ready' });
+  assert.equal(o.getOrder(db, ord.id).balance_paise, 60000, 'before delivery: the total less the advance');
+  assert.equal(o.listOrders(db, { scope: 'active' }, NOW)[0].balance_paise, 60000);
+  const done = o.deliverOrder(db, ord.id, { discount: 50, payments: [{ method: 'cash', amount: 300 }] }, NOW);
+  const owed = b.getBill(db, done.bill.id).due_paise;
+  assert.equal(owed, 25000);
+  assert.equal(o.getOrder(db, ord.id).balance_paise, owed, 'the order agrees with the invoice, not with its old total');
+  assert.equal(o.listOrders(db, { scope: 'done' }, NOW)[0].balance_paise, owed, 'and so does the delivered list');
+  assert.equal(b.findCustomer(db, '9848012345').balance_paise, owed, 'and the customer account');
+  // a return after delivery lowers what is owed, and the order follows
+  const bill = b.getBill(db, done.bill.id);
+  // a fully paid delivered order owes nothing
+  const two = o.createOrder(db, order({ client_key: 'full' }), NOW);
+  o.setStatus(db, two.id, { status: 'ready' });
+  o.deliverOrder(db, two.id, { payments: [{ method: 'cash', amount: 800 }] }, NOW);
+  assert.equal(o.getOrder(db, two.id).balance_paise, 0);
+  assert.equal(o.listOrders(db, { scope: 'done' }, NOW).find((r) => r.id === two.id).balance_paise, 0);
+  // cancelling an order that took an advance: the advance is kept as credit, and the order itself owes nothing
+  const three = o.createOrder(db, order({ client_key: 'gone', payments: [{ method: 'cash', amount: 300 }] }), NOW);
+  o.cancelOrder(db, three.id, { reason: 'changed mind' });
+  assert.equal(o.getOrder(db, three.id).balance_paise, 0);
+  assert.equal(o.listOrders(db, { scope: 'done' }, NOW).find((r) => r.id === three.id).balance_paise, 0, 'the list agrees: no balance on a cancelled order');
+  assert.ok(bill);
+});

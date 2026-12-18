@@ -125,6 +125,10 @@ test('on Cloudflare under /tillo, behind a front site at fawlabs.in: pages, API,
     assert.ok((await r.text()).includes('<base href="/tillo/">'));
   }
   assert.equal((await raw('/tillo/icon-192.png')).status, 200);
+  const lost = await raw('/tillo/this-page-does-not-exist');                        // a mistyped address: a small page with a way back, not raw code
+  assert.equal(lost.status, 404); assert.match(lost.headers.get('content-type'), /text\/html/);
+  const lostBody = await lost.text(); assert.ok(lostBody.includes('That page was not found') && lostBody.includes('href="/tillo/"'));
+  const lostApi = await raw('/tillo/api/this-does-not-exist'); assert.equal(lostApi.status, 404); assert.deepEqual(await lostApi.json(), { error: 'Not found' });
   // what Vercel sends when it passes fawlabs.in/tillo through: the visitor's browser says Origin fawlabs.in, the proxy says so too
   const viaVercel = { 'content-type': 'application/json', origin: 'https://fawlabs.in', 'x-forwarded-host': 'fawlabs.in', 'x-forwarded-for': '203.0.113.7' };
   const body = JSON.stringify({ name: 'O', username: 'owner', password: 'correct horse' });

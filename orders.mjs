@@ -1,6 +1,6 @@
 import { tx } from './dbcore.mjs';
 import { toPaise, todayIST, stamp } from './money.mjs';
-import { Bad, createBill, getSettings, upsertCustomer } from './billing.mjs';
+import { Bad, createBill, getBill, getSettings, upsertCustomer } from './billing.mjs';
 
 const FLOW = ['received', 'cutting', 'stitching', 'ready']; // delivered is reached only by delivering (which bills)
 const KINDS = ['stitching', 'embroidery', 'alteration', 'other'];
@@ -99,7 +99,9 @@ export function getOrder(db, id) {
   const events = db.prepare('select status, at from order_events where order_id = ? order by id').all(id);
   const paid = paidFor(db, id);
   const bill = o.bill_id ? db.prepare('select id, invoice_no, share_token from bills where id = ?').get(o.bill_id) : null;
-  return { ...o, lines, events, paid_paise: paid, balance_paise: o.status === 'cancelled' ? 0 : o.total_paise - paid, bill };
+  // Once delivered, what is still owed is whatever the invoice says (after a discount at delivery, or a return); before that, the order total less advances.
+  const owed = o.status === 'cancelled' ? 0 : o.status === 'delivered' && o.bill_id ? getBill(db, o.bill_id).due_paise : o.total_paise - paid;
+  return { ...o, lines, events, paid_paise: paid, balance_paise: owed, bill };
 }
 
 export function listOrders(db, { scope = 'active', q = '' } = {}, now = new Date()) {
@@ -108,11 +110,14 @@ export function listOrders(db, { scope = 'active', q = '' } = {}, now = new Date
   const where = scope === 'done' ? "o.status in ('delivered','cancelled')" : "o.status not in ('delivered','cancelled')";
   const rows = db.prepare(`select o.id, o.order_no, o.status, o.tailor, o.due_date, o.trial_date, o.total_paise, c.name as customer_name, c.mobile,
       (select group_concat(garment || ' ×' || qty, ', ') from order_lines where order_id = o.id) as summary,
-      (select coalesce(sum(amount_paise), 0) from payments where order_id = o.id) as paid_paise
+      (select coalesce(sum(amount_paise), 0) from payments where order_id = o.id) as paid_paise,
+      (select b.total_paise - coalesce((select sum(amount_paise) from payments where bill_id = b.id), 0)
+                            - coalesce((select sum(amount_paise) from bill_credits where bill_id = b.id), 0) from bills b where b.id = o.bill_id) as bill_due
       from orders o join customers c on c.id = o.customer_id
       where ${where} and (o.order_no like ? or c.name like ? or c.mobile like ?)
       order by ${scope === 'done' ? 'o.id desc' : 'o.due_date asc, o.id'} limit 100`).all(like, like, like);
-  return rows.map((r) => ({ ...r, overdue: scope !== 'done' && r.due_date < today, balance_paise: r.total_paise - r.paid_paise }));
+  return rows.map(({ bill_due, ...r }) => ({ ...r, overdue: scope !== 'done' && r.due_date < today,
+    balance_paise: r.status === 'cancelled' ? 0 : r.status === 'delivered' && bill_due !== null ? bill_due : r.total_paise - r.paid_paise }));
 }
 
 function mustBeOpen(o) {

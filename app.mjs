@@ -145,6 +145,15 @@ export async function serveStatic(url, { base = '', readAsset }) {
   if (s.redirect) return s.redirect;
   return staticFile(s.path, base, readAsset);
 }
+// A mistyped address shows a small page with a way back, not raw code. (Addresses under /api keep their plain JSON answers.)
+function notFoundPage(base) {
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found</title>
+<style>body{margin:0;font:16px/1.5 -apple-system,system-ui,sans-serif;color:#1a2b2a;background:#f5f9f8;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px}
+a{display:inline-block;margin-top:14px;padding:12px 22px;border-radius:12px;background:#004441;color:#fff;text-decoration:none;font-weight:600}</style></head>
+<body><div><h1 style="margin:0 0 6px;font-size:22px">That page was not found</h1><p style="margin:0;color:#595c5b">The address may have been typed wrongly.</p><a href="${base}/">Go to the app</a></div></body></html>`;
+  return new Response(html, { status: 404, headers: { ...SECURITY, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 async function staticFile(path, base, readAsset) {
   let rel = path === '/' ? '/index.html' : path;
   let parts;
@@ -152,7 +161,7 @@ async function staticFile(path, base, readAsset) {
   if (parts.some((p, i) => i > 0 && (p === '..' || p.startsWith('.') || p.includes('\\') || p.includes('\0')))) return reply(400, { error: 'Bad path' });
   let bytes = await readAsset(rel);
   if (!bytes && !ext(rel)) { bytes = await readAsset(rel + '.html'); if (bytes) rel += '.html'; } // clean addresses: /welcome shows welcome.html
-  if (!bytes) return reply(404, { error: 'Not found' });
+  if (!bytes) return notFoundPage(base);
   // Every page learns where it lives from a <base> tag, so all its relative addresses (api/..., invoice.html) resolve under the sub-path.
   const body = ext(rel) === '.html' ? new TextDecoder().decode(bytes).replace('<head>', `<head>\n<base href="${base}/">`) : bytes;
   return new Response(body, { status: 200, headers: { ...SECURITY, 'content-type': types[ext(rel)] ?? 'application/octet-stream',
@@ -383,7 +392,7 @@ export function createApp(db, options = {}) {
           background_color: '#f5f9f8', theme_color: color,
           icons: [{ src: `${base}/icon-192.png`, sizes: '192x192', type: 'image/png' }, { src: `${base}/icon-512.png`, sizes: '512x512', type: 'image/png' }] }, { 'content-type': 'application/manifest+json', 'cache-control': 'no-cache' });
       }
-      if (!options.readAsset) return reply(404, { error: 'Not found' });
+      if (!options.readAsset) return notFoundPage(base);
       return await staticFile(path, base, options.readAsset);
     } catch (e) {
       if (e instanceof auth.Denied) return reply(e.status, { error: e.message, code: e.code });

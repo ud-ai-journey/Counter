@@ -56,7 +56,7 @@ fetch('api/invoice/' + encodeURIComponent(token)).then(async (res) => {
     </div>
     <p class="muted" style="margin-top:16px">Prices include GST. Tax inside the total: ${inter ? 'IGST ' + r(b.igst_paise) : 'CGST ' + r(b.cgst_paise) + ' + SGST ' + r(b.sgst_paise)}.</p>
     <button onclick="print()">Print</button>`;
-}).catch((e) => { document.getElementById('page').textContent = e.message; });
+}).catch((e) => { document.getElementById('page').innerHTML = '<div style="padding:28px 12px;text-align:center"><h2 style="margin:0 0 6px">This invoice link is not working</h2><p class="muted" style="margin:0">It may have been copied wrongly or removed. Please ask the shop to send it again.</p></div>'; });
 </script>
 </body>
 </html>
