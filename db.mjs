@@ -40,7 +40,8 @@ export function openDb(file = 'data/shop.db') {
     insert or ignore into settings values ('next_barcode', '10000001');
     insert or ignore into settings values ('shop_name', 'My Boutique'), ('gstin', ''), ('state', ''),
       ('address', ''), ('phone', ''), ('invoice_prefix', 'INV'),
-      ('service_hsn', '9988'), ('service_gst_rate', '5'), ('next_order', '1'), ('return_days', '7');
+      ('service_hsn', '9988'), ('service_gst_rate', '5'), ('next_order', '1'), ('return_days', '7'),
+      ('theme', 'silk'), ('brand_color', ''), ('tagline', '');
 
     create table if not exists customers (
       id integer primary key,

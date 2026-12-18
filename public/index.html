@@ -6,21 +6,24 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#7a1f4d">
 <title>Boutique Billing</title>
+<script src="theme.js"></script>
 <style>
-  :root { --ink:#241a20; --muted:#6f6169; --brand:#7a1f4d; --line:#e6dde2; --bg:#fbf8f9; --ok:#17794a; --bad:#b3261e; }
+  :root { --ink:#241a20; --muted:#6f6169; --brand:#7a1f4d; --line:#e6dde2; --bg:#fbf8f9; --card:#fff; --soft:#f3e8ee; --on-brand:#fff; --ok:#17794a; --ok-soft:#e7f5ee; --bad:#b3261e; --bad-soft:#fdecea; --display:-apple-system, system-ui, sans-serif; }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.4 -apple-system, system-ui, sans-serif; color:var(--ink); background:var(--bg); padding-bottom:84px; }
-  header { background:var(--brand); color:#fff; padding:calc(12px + env(safe-area-inset-top)) 16px 12px; font-weight:600; }
+  header { background:var(--brand); color:var(--on-brand); padding:calc(12px + env(safe-area-inset-top)) 16px 12px; }
+  header .name { font-family:var(--display); font-size:19px; font-weight:600; letter-spacing:.2px; }
+  header .tagline { font-size:12px; opacity:.85; margin-top:1px; }
   main { padding:16px; max-width:640px; margin:0 auto; }
-  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:#fff; border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
   nav button { flex:1; border:0; background:none; padding:14px 2px; font:inherit; font-size:13px; color:var(--muted); }
   nav button.on { color:var(--brand); font-weight:600; }
   h2 { margin:0 0 12px; font-size:20px; }
   label { display:block; font-size:14px; color:var(--muted); margin:12px 0 4px; }
-  input, select { width:100%; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:#fff; }
-  button.primary { background:var(--brand); color:#fff; border:0; border-radius:10px; padding:13px 16px; font:inherit; font-weight:600; width:100%; margin-top:16px; }
-  button.ghost { background:#fff; color:var(--brand); border:1px solid var(--brand); border-radius:10px; padding:9px 12px; font:inherit; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:10px 0; }
+  input, select { width:100%; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
+  button.primary { background:var(--brand); color:var(--on-brand); border:0; border-radius:10px; padding:13px 16px; font:inherit; font-weight:600; width:100%; margin-top:16px; }
+  button.ghost { background:var(--card); color:var(--brand); border:1px solid var(--brand); border-radius:10px; padding:9px 12px; font:inherit; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:10px 0; }
   .row { display:flex; justify-content:space-between; gap:8px; align-items:center; }
   .muted { color:var(--muted); font-size:14px; }
   .price { font-weight:700; font-size:20px; }
@@ -33,19 +36,24 @@
   .bar { height:10px; background:var(--brand); border-radius:5px; min-width:2px; }
   .big { font-size:28px; font-weight:700; }
   details summary { cursor:pointer; color:var(--brand); padding:6px 0; }
-  button.ghost.on { background:var(--brand); color:#fff; }
-  .tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:#f3e8ee; color:var(--brand); }
+  button.ghost.on { background:var(--brand); color:var(--on-brand); }
+  .tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:var(--soft); color:var(--brand); }
   .low { color:var(--bad); } .good { color:var(--ok); }
-  .msg { padding:10px 12px; border-radius:10px; margin:10px 0; background:#fdecea; color:var(--bad); }
-  .msg.ok { background:#e7f5ee; color:var(--ok); }
+  .msg { padding:10px 12px; border-radius:10px; margin:10px 0; background:var(--bad-soft); color:var(--bad); }
+  .msg.ok { background:var(--ok-soft); color:var(--ok); }
   video { width:100%; border-radius:12px; background:#000; aspect-ratio:4/3; object-fit:cover; }
   .var { border-top:1px solid var(--line); margin-top:10px; padding-top:4px; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .themes { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .themes button { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:12px; padding:10px; font:inherit; }
+  .themes button.on { border-color:var(--brand); }
+  .themes .sw { display:flex; height:26px; border-radius:6px; overflow:hidden; border:1px solid var(--line); margin-bottom:6px; }
+  .themes .sw i { flex:1; } .themes b { display:block; font-size:14px; } .themes small { color:var(--muted); font-size:12px; }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
-<header>Boutique Billing</header>
+<header><div class="name" data-brand-name="Boutique Billing">Boutique Billing</div><div class="tagline" data-brand-tagline hidden></div></header>
 <main>
   <section id="bill">
     <div class="row"><h2 style="margin:0">Bill</h2><button class="ghost" id="goReturns">Return / exchange</button></div>
@@ -249,6 +257,13 @@
     <label>Phone</label><input id="sPhone" inputmode="tel">
     <label>Invoice prefix (1 to 4 letters)</label><input id="sPrefix" maxlength="4" autocapitalize="characters">
     <label>Return period (days)</label><input id="sReturnDays" inputmode="numeric">
+    <h2 style="margin-top:24px">Look and feel</h2>
+    <p class="muted">Pick the colours that match your brand. This changes the app, invoices and WhatsApp pages.</p>
+    <div id="themePick" class="themes"></div>
+    <label>Or use your own brand colour</label>
+    <div class="row" style="justify-content:flex-start"><input type="color" id="sBrandColor" style="width:64px;padding:2px;height:44px"><button class="ghost" id="clearBrand" type="button">Use the theme colour</button></div>
+    <p class="muted" id="brandNote"></p>
+    <label>Tagline (shown under your name)</label><input id="sTagline" maxlength="60" placeholder="e.g. Sarees, blouses and bespoke embroidery">
     <h2 style="margin-top:20px">Stitching and embroidery</h2>
     <p class="muted">Ask your accountant to confirm both of these. They are used on invoices for stitching and embroidery work.</p>
     <div class="grid2">

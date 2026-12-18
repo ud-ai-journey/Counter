@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Credit note</title>
+<script src="theme.js"></script>
 <style>
   body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #241a20; background: #f6f2f4; }
   .page { max-width: 720px; margin: 0 auto; background: #fff; padding: 20px; }
-  h1 { margin: 0; font-size: 22px; } .muted { color: #6f6169; }
-  .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid #7a1f4d; padding-bottom: 10px; }
+  h1 { margin: 0; font-size: 22px; font-family: var(--display, inherit); } .muted { color: #6f6169; }
+  .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--brand); padding-bottom: 10px; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; margin-top: 12px; }
   th, td { padding: 6px 4px; border-bottom: 1px solid #eee; text-align: right; vertical-align: top; }
@@ -31,10 +32,11 @@ fetch('/api/credit-note/' + encodeURIComponent(token)).then(async (res) => {
   const c = await res.json();
   if (!res.ok) throw new Error(c.error);
   const s = c.shop, inter = !!c.interstate;
+  Theme.apply(s, { doc: true });
   const rows = c.lines.map((l) => `<tr><td>${esc(l.name)}<div class="muted">${esc(l.descr)}${l.hsn ? ' · HSN ' + esc(l.hsn) : ''}</div><div>${l.qty} returned</div></td>
     <td>${r(l.taxable_paise)}</td><td>${l.gst_rate}%</td>${inter ? `<td>${r(l.igst_paise)}</td>` : `<td>${r(l.cgst_paise)}</td><td>${r(l.sgst_paise)}</td>`}<td>${r(l.amount_paise)}</td></tr>`).join('');
   document.getElementById('page').innerHTML = `
-    <div class="top"><div><h1>${esc(s.shop_name)}</h1><div class="muted">${esc(s.address)}${s.phone ? '<br>Phone ' + esc(s.phone) : ''}</div>
+    <div class="top"><div><h1>${esc(s.shop_name)}</h1>${s.tagline ? `<div class="muted"><em>${esc(s.tagline)}</em></div>` : ''}<div class="muted">${esc(s.address)}${s.phone ? '<br>Phone ' + esc(s.phone) : ''}</div>
       ${s.gstin ? `<div>GSTIN: <strong>${esc(s.gstin)}</strong></div>` : ''}</div>
       <div style="text-align:right"><strong>CREDIT NOTE</strong><div>${esc(c.cn_no)}</div><div class="muted">${esc(c.created_at.slice(0, 10))}</div>
       <div class="muted">Against invoice ${esc(c.invoice_no)}</div></div></div>

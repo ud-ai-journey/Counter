@@ -30,7 +30,7 @@ function show(tab) {
   if (tab === 'shop') loadShop();
 }
 document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
-api('/api/settings').then((s) => (settings = s));
+api('/api/settings').then((s) => { settings = s; Theme.remember(s); Theme.apply(s); });
 
 // ---- shared item card
 const describe = (i) => [i.size, i.colour].filter(Boolean).join(' · ');
@@ -289,14 +289,34 @@ $('dues').onclick = async (e) => {
 };
 
 // ================= SHOP SETTINGS =================
-const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays' };
+const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays', tagline: 'sTagline' };
+// Look and feel: the choice previews at once, and is only kept when Save is pressed.
+let look = { theme: 'silk', brand_color: '' };
+function drawLook() {
+  $('themePick').innerHTML = Object.entries(Theme.THEMES).map(([id, t]) =>
+    `<button type="button" data-theme-id="${id}" class="${look.theme === id ? 'on' : ''}"><div class="sw"><i style="background:${t.bg}"></i><i style="background:${t.brand}"></i><i style="background:${t.soft}"></i><i style="background:${t.ink}"></i></div><b>${esc(t.name)}</b><small>${esc(t.note)}</small></button>`).join('');
+  const t = Theme.resolve(look);
+  $('sBrandColor').value = Theme.isHex(look.brand_color) ? look.brand_color : t.brand;
+  $('sBrandColor').disabled = t.dark;
+  $('brandNote').textContent = t.dark ? 'The dark theme uses its own gold. Pick a light theme to use your own colour.'
+    : t.custom ? 'Your colour is made a little darker if needed so white text stays easy to read.' : '';
+  Theme.apply({ ...settings, ...look, shop_name: $('sName').value || settings.shop_name, tagline: $('sTagline').value });
+}
+$('themePick').onclick = (e) => { const b = e.target.closest('[data-theme-id]'); if (!b) return; look.theme = b.dataset.themeId; drawLook(); };
+$('sBrandColor').oninput = () => { look.brand_color = $('sBrandColor').value; drawLook(); };
+$('clearBrand').onclick = () => { look.brand_color = ''; drawLook(); };
+$('sTagline').oninput = () => Theme.apply({ ...settings, ...look, tagline: $('sTagline').value });
 async function loadShop() {
   settings = await api('/api/settings');
   for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
+  look = { theme: settings.theme || 'silk', brand_color: settings.brand_color || '' };
+  drawLook();
 }
 $('saveShop').onclick = async () => {
   try {
-    settings = await api('/api/settings', { method: 'PUT', body: Object.fromEntries(Object.entries(shopFields).map(([k, id]) => [k, $(id).value])) });
+    const body = Object.fromEntries(Object.entries(shopFields).map(([k, id]) => [k, $(id).value]));
+    settings = await api('/api/settings', { method: 'PUT', body: { ...body, ...look } });
+    Theme.remember(settings); Theme.apply(settings);
     msg($('shopMsg'), 'Saved.', true);
   } catch (e) { msg($('shopMsg'), esc(e.message)); }
 };
@@ -896,7 +916,7 @@ async function loadReport() {
     <table class="t">${thead(['Rate', 'Taxable', 'GST paid'])}
       ${g.input_by_rate.map((x) => trow([x.rate + '%', rp(x.taxable_paise), rp(x.gst_paise)])).join('') || trow(['No supplier bills', '', ''])}
       ${trow(['Total', rp(g.purchases.taxable_paise), rp(g.purchases.gst_paise)], 'tot')}</table>
-    <div class="card" style="background:${net > 0 ? '#fdecea' : '#e7f5ee'};margin-top:14px"><div class="row"><span>Output tax</span><span>${rp(g.output_tax_paise)}</span></div>
+    <div class="card" style="background:var(${net > 0 ? '--bad-soft' : '--ok-soft'});margin-top:14px"><div class="row"><span>Output tax</span><span>${rp(g.output_tax_paise)}</span></div>
       <div class="row"><span>Input tax</span><span>−${rp(g.input_tax_paise)}</span></div>
       <div class="row price"><span>${net > 0 ? 'GST to pay' : 'Input tax is higher by'}</span><span>${rp(Math.abs(net))}</span></div></div>
     <p class="muted">A working summary for your accountant, not a GST return. It does not check which input tax you may claim.</p>
