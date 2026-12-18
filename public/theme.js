@@ -104,13 +104,17 @@
     el.dataset.theme = t.id;
     const name = (settings && settings.shop_name) || '';
     for (const n of root.document.querySelectorAll('[data-brand-name]')) n.textContent = name || n.dataset.brandName;
+    for (const n of root.document.querySelectorAll('[data-brand-logo]')) {   // the shop's own logo, if one was uploaded; the version label keeps phones from showing an old one
+      const v = settings && settings.logo_v;
+      if (v) { n.src = 'api/logo?v=' + encodeURIComponent(v); n.hidden = false; } else { n.removeAttribute('src'); n.hidden = true; }
+    }
     for (const n of root.document.querySelectorAll('[data-brand-tagline]')) { n.textContent = (settings && settings.tagline) || ''; n.hidden = !(settings && settings.tagline); }
     return t;
   }
 
   const KEY = 'bb_look';
   function remember(settings) {
-    try { localStorage.setItem(KEY, JSON.stringify({ theme: settings.theme, brand_color: settings.brand_color, shop_name: settings.shop_name, tagline: settings.tagline })); } catch (e) { /* private mode */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ theme: settings.theme, brand_color: settings.brand_color, shop_name: settings.shop_name, tagline: settings.tagline, logo_v: settings.logo_v || '' })); } catch (e) { /* private mode */ }
   }
 
   const api = { THEMES, DEFAULT, contrast, mix, isHex, readableBrand, pickOn, derive, resolve, apply, remember };

@@ -8,6 +8,7 @@
 <style>
   body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #241a20; background: #f6f2f4; }
   .page { max-width: 720px; margin: 0 auto; background: #fff; padding: 20px; border-top: 5px solid var(--accent, var(--brand)); }
+  .logo { display: block; max-height: 64px; max-width: 200px; width: auto; object-fit: contain; margin-bottom: 8px; }
   h1 { margin: 0; font-size: 22px; font-family: var(--display, inherit); } .muted { color: #6f6169; }
   .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--brand); padding-bottom: 10px; }
   table { width: 100%; border-collapse: collapse; margin-top: 12px; }
@@ -42,7 +43,7 @@ fetch('api/invoice/' + encodeURIComponent(token)).then(async (res) => {
   const pay = b.payments.map((p) => `<div><span>Paid by ${esc(p.method)}</span><span>${r(p.amount_paise)}</span></div>`).join('');
   document.getElementById('page').innerHTML = `
     ${b.status === 'cancelled' ? `<div class="cancelled">CANCELLED${b.cancel_reason ? ': ' + esc(b.cancel_reason) : ''}</div>` : ''}
-    <div class="top"><div><h1>${esc(s.shop_name)}</h1>${s.tagline ? `<div class="muted"><em>${esc(s.tagline)}</em></div>` : ''}<div class="muted">${esc(s.address)}${s.phone ? '<br>Phone ' + esc(s.phone) : ''}</div>
+    <div class="top"><div>${s.logo_v ? `<img class="logo" src="api/logo?v=${encodeURIComponent(s.logo_v)}" alt="${esc(s.shop_name)}">` : ''}<h1>${esc(s.shop_name)}</h1>${s.tagline ? `<div class="muted"><em>${esc(s.tagline)}</em></div>` : ''}<div class="muted">${esc(s.address)}${s.phone ? '<br>Phone ' + esc(s.phone) : ''}</div>
       ${s.gstin ? `<div>GSTIN: <strong>${esc(s.gstin)}</strong></div>` : ''}</div>
       <div style="text-align:right"><strong>TAX INVOICE</strong><div>${esc(b.invoice_no)}</div><div class="muted">${esc(b.created_at.slice(0, 10))}</div></div></div>
     ${b.customer ? `<p>Billed to: <strong>${esc(b.customer.name || 'Customer')}</strong> · ${esc(b.customer.mobile)}</p>` : '<p class="muted">Walk-in customer</p>'}

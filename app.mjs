@@ -5,6 +5,7 @@ import * as buying from './purchasing.mjs';
 import * as orders from './orders.mjs';
 import * as returns from './returns.mjs';
 import * as reports from './reports.mjs';
+import * as logo from './logo.mjs';
 import * as auth from './auth.mjs';
 
 // This file speaks only standard web Request/Response, so the same code runs in Node (local use and tests, see server.mjs)
@@ -215,7 +216,8 @@ export function createApp(db, options = {}) {
   // [method, path pattern, who, handler(ctx) -> data | [status, data], audit(ctx, result) -> text or nothing]
   const ROUTES = [
     // ---- public: sign in, first-time setup, and the pages a customer opens from a WhatsApp link
-    ['GET', /^\/api\/brand$/, 'public', () => { const s = billing.getSettings(db); return { shop_name: s.shop_name, tagline: s.tagline, theme: s.theme, brand_color: s.brand_color }; }],
+    ['GET', /^\/api\/brand$/, 'public', () => { const s = billing.getSettings(db); return { shop_name: s.shop_name, tagline: s.tagline, theme: s.theme, brand_color: s.brand_color, logo_v: s.logo_v || '' }; }],
+    ['GET', /^\/api\/logo$/, 'public', () => { const l = logo.getLogo(db); return l ? { image: l.bytes, type: l.type } : [404, { error: 'No logo' }]; }], // the invoice and sign-in pages are opened without signing in
     ['GET', /^\/api\/invoice\/([\w-]+)$/, 'public', (c) => billing.getBillByToken(db, c.m[1])],
     ['GET', /^\/api\/credit-note\/([\w-]+)$/, 'public', (c) => returns.getCreditNoteByToken(db, c.m[1])],
     ['GET', /^\/api\/auth\/me$/, 'public', (c) => ({ user: c.user, needs_setup: auth.needsSetup(db), ...(c.user ? { two_factor: auth.twoFactorStatus(db, c.user) } : {}) })],
@@ -253,6 +255,8 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/labels$/, 'admin', (c) => api.labels(c.url.searchParams.get('items') ?? '')],
     ['POST', /^\/api\/items\/(\d+)\/stock$/, 'admin', async (c) => api.adjustStock(id(c.m), await c.body()), (c) => `Stock changed on item #${id(c.m)}: ${c.bodyText}`],
     ['PUT', /^\/api\/items\/(\d+)\/price$/, 'admin', async (c) => api.setPrice(id(c.m), await c.body()), (c) => `Price changed on item #${id(c.m)}: ${c.bodyText}`],
+    ['PUT', /^\/api\/logo$/, 'admin', async (c) => logo.saveLogo(db, (await c.body()).image), () => 'Shop logo changed'],
+    ['POST', /^\/api\/logo\/remove$/, 'admin', async () => logo.removeLogo(db), () => 'Shop logo removed'],
     ['PUT', /^\/api\/settings$/, 'admin', async (c) => billing.saveSettings(db, await c.body()), () => 'Shop settings saved'],
     ['POST', /^\/api\/bills\/(\d+)\/cancel$/, 'admin', async (c) => billing.cancelBill(db, id(c.m), await c.body()), (c) => `Cancelled bill #${id(c.m)}: ${c.bodyText}`],
     ['GET', /^\/api\/suppliers$/, 'admin', (c) => buying.listSuppliers(db, c.url.searchParams.get('q') ?? '')],
@@ -361,6 +365,9 @@ export function createApp(db, options = {}) {
           if (out && out.file !== undefined) { // a download: a spreadsheet or the backup
             if (note) auth.audit(db, user, 'export', note(ctx, out), now());
             return new Response(out.file, { status: 200, headers: { ...SECURITY, 'content-type': out.type, 'content-disposition': `attachment; filename="${out.name}"`, 'cache-control': 'no-store' } });
+          }
+          if (out && out.image !== undefined) { // the logo: a fixed picture type, never anything the uploader chose, so it cannot run as a page
+            return new Response(out.image, { status: 200, headers: { ...SECURITY, 'content-type': out.type, 'cache-control': 'public, max-age=31536000, immutable', 'content-disposition': 'inline' } });
           }
           const [status, data] = Array.isArray(out) && typeof out[0] === 'number' ? out : [200, out];
           if (note) auth.audit(db, user, 'change', note(ctx, data), now());

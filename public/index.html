@@ -24,6 +24,8 @@
   /* header: deep green fading to teal, with a lime edge */
   header { position:sticky; top:0; z-index:5; background:linear-gradient(135deg, var(--hero-from), var(--hero-to)); color:var(--on-brand); border-bottom:3px solid var(--accent);
     padding:calc(14px + env(safe-area-inset-top)) 18px 13px; box-shadow:0 4px 16px -6px rgba(0,30,28,.35); }
+  header { display:flex; align-items:center; gap:12px; }
+  header .logo { height:36px; max-width:120px; width:auto; object-fit:contain; background:#fff; border-radius:9px; padding:3px 5px; flex:none; }
   header .name { font-family:var(--display); font-size:20px; font-weight:700; letter-spacing:-.2px; }
   header .tagline { font-size:12.5px; opacity:.85; margin-top:1px; }
   main { padding:16px 16px 24px; max-width:640px; margin:0 auto; }
@@ -48,6 +50,7 @@
   button.primary.cta { background:var(--accent); color:var(--on-accent); box-shadow:0 2px 0 rgba(0,0,0,.16), 0 10px 18px -10px var(--accent); }
   button.primary:active { transform:translateY(1px); }
   button.ghost { background:var(--card); color:var(--brand); border:1.5px solid var(--secondary); border-radius:12px; padding:9px 13px; font:inherit; font-weight:600; }
+  label.ghost { display:inline-block; background:var(--card); color:var(--brand); border:1.5px solid var(--secondary); border-radius:12px; padding:9px 13px; font:inherit; font-weight:600; cursor:pointer; margin:0; }   /* the file picker, dressed as a button */
   button.ghost:active { background:var(--secondary-soft); }
   button.ghost.on { background:var(--brand); color:var(--on-brand); border-color:var(--brand); }
 
@@ -110,6 +113,7 @@
   #auth .hero img { width:100%; max-width:340px; height:auto; }
   #auth .top { position:relative; overflow:hidden; background:linear-gradient(135deg, var(--hero-from), var(--hero-to)); color:var(--on-brand); border-bottom:4px solid var(--accent); padding:calc(48px + env(safe-area-inset-top)) 24px 54px; }
   #auth .top::after { content:''; position:absolute; width:190px; height:190px; border-radius:50%; right:-60px; top:-70px; background:var(--accent); opacity:.28; }
+  #auth .top .logo { position:relative; display:block; height:64px; max-width:200px; width:auto; object-fit:contain; background:#fff; border-radius:14px; padding:6px 10px; margin-bottom:14px; }
   #auth .top .name { position:relative; font-family:var(--display); font-size:32px; font-weight:800; letter-spacing:-.5px; }
   #auth .top .tagline { position:relative; opacity:.88; margin-top:4px; }
   #auth form { position:relative; width:calc(100% - 32px); max-width:420px; margin:-28px auto 20px; padding:6px 20px 24px; background:var(--card); border:1px solid var(--line); border-radius:22px; box-shadow:0 18px 36px -18px rgba(0,30,28,.35); }
@@ -126,7 +130,7 @@
 <body class="locked">
 <div id="auth">
   <div class="hero" id="authHero" hidden><img src="brand/tillo-logo.png" alt="Tillo: billing, inventory, GST"></div>
-  <div class="top" id="authTop"><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></div>
+  <div class="top" id="authTop"><img class="logo" data-brand-logo hidden alt=""><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></div>
   <form id="loginForm" autocomplete="on">
     <h2 style="margin-top:24px">Sign in</h2>
     <div id="loginMsg"></div>
@@ -150,7 +154,7 @@
   <p class="muted" style="text-align:center;margin-top:8px"><a href="welcome" style="color:var(--secondary-text);font-weight:600">New to Tillo? See what it does</a></p>
   <div class="powered">Powered by <a href="https://fawlabs.in" target="_blank" rel="noopener">fawlabs.in</a></div>
 </div>
-<header><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></header>
+<header><img class="logo" data-brand-logo hidden alt=""><div><div class="name" data-brand-name="Tillo">Tillo</div><div class="tagline" data-brand-tagline hidden></div></div></header>
 <main>
   <section id="home" hidden>
     <div class="row"><h2 style="margin:0">Today</h2><span class="muted" id="hmDate"></span></div>
@@ -381,6 +385,14 @@
     <label>Phone</label><input id="sPhone" inputmode="tel">
     <label>Invoice prefix (1 to 4 letters)</label><input id="sPrefix" maxlength="4" autocapitalize="characters">
     <label>Return period (days)</label><input id="sReturnDays" inputmode="numeric">
+    <h2 style="margin-top:24px">Your logo</h2>
+    <p class="muted">It appears on invoices and bills, and at the top of the app. A PNG or JPEG picture from your phone is fine; it is made small for you.</p>
+    <div id="logoMsg"></div>
+    <div class="row" style="justify-content:flex-start;gap:14px;align-items:center">
+      <div id="logoBox" style="min-width:96px;height:72px;border:1px dashed var(--line);border-radius:12px;display:flex;align-items:center;justify-content:center;background:#fff;padding:4px"><span class="muted" id="logoNone">No logo yet</span><img id="logoImg" alt="Your logo" hidden style="max-height:64px;max-width:160px"></div>
+      <div><label class="ghost" id="logoPickLbl"><span id="logoPickTxt">Choose a picture</span><input id="logoFile" type="file" accept="image/png,image/jpeg" hidden></label>
+        <button class="ghost" id="logoRemove" type="button" hidden style="margin-top:8px">Remove logo</button></div>
+    </div>
     <h2 style="margin-top:24px">Look and feel</h2>
     <p class="muted">Pick the colours that match your brand. This changes the app, invoices and WhatsApp pages.</p>
     <div id="themePick" class="themes"></div>

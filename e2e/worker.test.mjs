@@ -186,3 +186,25 @@ test('on Cloudflare: two-factor is enforced, survives a restart, degrades safely
   assert.equal((await back.get('/api/items')).data.code, 'must_change_password');
   await w.stop();
 });
+
+test('on Cloudflare: the logo is stored, served as a picture to anyone, survives a restart, and a fake picture is refused', { timeout: 180000 }, async () => {
+  const persist = mkdtempSync(join(tmpdir(), 'tillo-e2e-logo-'));
+  let w = await startWorker({}, persist);
+  const owner = browser(w.base);
+  assert.equal((await owner.post('/api/auth/setup', { name: 'Owner', username: 'owner', password: 'correct horse', shop_name: 'Logo Shop' })).status, 201);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 20, 8, 6, 0, 0, 0, 1, 2, 3, 4,
+    ...new Array(3000).fill(5), 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  const url = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+  const saved = await owner.put('/api/logo', { image: url });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const fetchLogo = async (base) => { const r = await fetch(`${base}/api/logo`); return { status: r.status, type: r.headers.get('content-type'), body: new Uint8Array(await r.arrayBuffer()) }; };
+  let got = await fetchLogo(w.base);
+  assert.equal(got.status, 200); assert.equal(got.type, 'image/png'); assert.deepEqual([...got.body], [...png]);
+  assert.equal((await owner.put('/api/logo', { image: `data:image/png;base64,${Buffer.from('<script>alert(1)</script>'.repeat(4)).toString('base64')}` })).status, 400);
+  assert.equal(JSON.stringify((await owner.get('/api/settings')).data).includes('logo_data'), false);
+  await w.stop(); w = await startWorker({}, persist);                                     // the same stored data after a restart
+  got = await fetchLogo(w.base);
+  assert.equal(got.status, 200); assert.deepEqual([...got.body], [...png]);
+  assert.equal((await browser(w.base).get('/api/brand')).data.logo_v, saved.data.logo_v);
+  await w.stop();
+});

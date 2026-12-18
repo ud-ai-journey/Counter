@@ -342,7 +342,45 @@ async function loadShop() {
   for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
   look = { theme: settings.theme || 'silk', brand_color: settings.brand_color || '' };
   drawLook();
+  drawLogo();
 }
+// ---- the shop's logo: shrunk to a small PNG on the phone, then checked again by the server
+function drawLogo() {
+  const has = !!settings.logo_v;
+  $('logoImg').hidden = !has; $('logoNone').hidden = has; $('logoRemove').hidden = !has;
+  if (has) $('logoImg').src = 'api/logo?v=' + encodeURIComponent(settings.logo_v); else $('logoImg').removeAttribute('src');
+  $('logoPickTxt').textContent = has ? 'Change picture' : 'Choose a picture';
+  Theme.remember(settings); Theme.apply({ ...settings, ...look });
+}
+async function shrink(file) {
+  if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error('Choose a PNG or JPEG picture (photos from the gallery are fine).');
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { throw new Error('That picture could not be opened. Try another one.'); }
+  for (const side of [480, 360, 240, 160]) {                       // biggest that fits under the server's limit
+    const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/png');                           // PNG keeps a see-through background
+    if (url.length < 230000) return url;
+  }
+  throw new Error('That picture is too detailed to use as a logo. Try a simpler one.');
+}
+$('logoFile').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  msg($('logoMsg'), '');
+  try {
+    const image = await shrink(file);
+    const r = await api('api/logo', { method: 'PUT', body: { image } });
+    settings = { ...settings, logo_v: r.logo_v }; drawLogo();
+    msg($('logoMsg'), 'Logo saved.', true);
+  } catch (err) { msg($('logoMsg'), esc(err.message)); }
+};
+$('logoRemove').onclick = async () => {
+  if (!confirm('Remove your logo from invoices and the app?')) return;
+  try { await api('api/logo/remove', { method: 'POST', body: {} }); settings = { ...settings, logo_v: '' }; drawLogo(); msg($('logoMsg'), 'Logo removed.', true); }
+  catch (err) { msg($('logoMsg'), esc(err.message)); }
+};
 $('saveShop').onclick = async () => {
   try {
     const body = Object.fromEntries(Object.entries(shopFields).map(([k, id]) => [k, $(id).value]));

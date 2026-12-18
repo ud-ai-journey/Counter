@@ -11,7 +11,7 @@ export const THEME_COLORS = { tillo: '#004441', silk: '#7a1f4d', zari: '#7a5200'
 export const THEME_IDS = Object.keys(THEME_COLORS);
 
 export function getSettings(db) {
-  return Object.fromEntries(db.prepare('select key, value from settings').all().map((r) => [r.key, r.value]));
+  return Object.fromEntries(db.prepare("select key, value from settings where key != 'logo_data'").all().map((r) => [r.key, r.value])); // the logo's bytes are served by their own address, never inside settings
 }
 
 export function saveSettings(db, body) {

@@ -51,6 +51,15 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 The server enforces this. Every route is listed in `server.mjs` with who may use it; a route that is not listed does not exist.
 A test walks that table and checks each route for each kind of user.
 
+## Shop logo (admin uploads it)
+
+More → Shop details → "Your logo". Pick a PNG or JPEG from the phone; it is shrunk on the phone (to at most 480 pixels) before it is sent. It then shows on invoices and credit notes (including the WhatsApp links customers open), on the sign-in screen, and at the top of the app. "Remove logo" takes it off again.
+
+- Only an admin can change it. Anyone can see it, because customers open invoices without signing in.
+- The server checks the file for real, not just its name: the start and end bytes of a PNG or JPEG, its size in pixels (at most 2000 a side) and its size in bytes (at most 180 KB). SVG, GIF and anything else is refused, since an SVG can carry scripts. It is served back as a fixed picture type, so it can never run as a page.
+- It is kept in the shop's settings, so it is in the normal backup file. It is left out of the ordinary settings the pages read, so it does not slow every screen down.
+- The icon on the phone's home screen is not changed by this (it follows the theme colour).
+
 ## Profit report (admin only)
 
 More → Reports → "Profit on goods", and a download ("Profit on goods") for your accountant.

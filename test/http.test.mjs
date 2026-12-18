@@ -72,7 +72,7 @@ test('every route is locked the way its table says, so a new route cannot be lef
   }
   // the exact set of things that need no sign-in (a change here is a decision, not an accident)
   assert.deepEqual(s.server.routes.filter((r) => r.who === 'public').map((r) => r.pattern).sort(),
-    ['^\\/api\\/auth\\/me$', '^\\/api\\/brand$', '^\\/api\\/credit-note\\/([\\w-]+)$', '^\\/api\\/invoice\\/([\\w-]+)$']);
+    ['^\\/api\\/auth\\/me$', '^\\/api\\/brand$', '^\\/api\\/credit-note\\/([\\w-]+)$', '^\\/api\\/invoice\\/([\\w-]+)$', '^\\/api\\/logo$']);
   assert.ok(counts.admin >= 15 && counts.user >= 15, JSON.stringify(counts));
   await s.close();
 });
@@ -223,7 +223,7 @@ test('invoice and credit-note links work without signing in, but show only that 
   assert.equal((await anon.get('/api/bills/' + bill.id)).status, 401);
   assert.equal((await anon.get('/api/customers?q=asha')).status, 401);
   const brand = (await anon.get('/api/brand')).data;
-  assert.deepEqual(Object.keys(brand).sort(), ['brand_color', 'shop_name', 'tagline', 'theme']); // nothing else about the shop leaks
+  assert.deepEqual(Object.keys(brand).sort(), ['brand_color', 'logo_v', 'shop_name', 'tagline', 'theme']); // nothing else about the shop leaks (logo_v is just a version label)
   await s.close();
 });
 
@@ -678,4 +678,63 @@ test('profit: only the admin sees it (the figures show what the shop paid), in t
   const log = (await s.owner.get('/api/audit')).data; assert.ok((log.rows ?? log).some((r) => /Downloaded profit/.test(r.detail)), 'the download is logged');
   // a biller's own item and bill views never carry cost
   assert.equal(JSON.stringify((await s.biller.get('/api/items')).data).includes('last_cost'), false);
+});
+
+// ---- the shop's logo
+const tinyPng = (pad = 20) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 20, 8, 6, 0, 0, 0, 1, 2, 3, 4,
+  ...new Array(pad).fill(5), 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const logoUrl = (bytes = tinyPng()) => `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+
+test('logo: only the admin can set or remove it, anyone can see it (invoices and the sign-in page need it), and it is served as a plain picture', async () => {
+  const s = await seeded();
+  const anon = s.browser();
+  assert.equal((await anon.get('/api/logo')).status, 404, 'no logo yet');
+  assert.equal((await anon.get('/api/brand')).data.logo_v, '');
+  assert.equal((await s.biller.put('/api/logo', { image: logoUrl() })).status, 403, 'a biller cannot change the logo');
+  assert.equal((await s.biller.post('/api/logo/remove', {})).status, 403);
+  assert.equal((await anon.put('/api/logo', { image: logoUrl() })).status, 401);
+  const bytes = tinyPng(50);
+  const saved = await s.owner.put('/api/logo', { image: logoUrl(bytes) });
+  assert.equal(saved.status, 200); assert.match(saved.data.logo_v, /^[0-9a-f]{10}$/);
+  // anyone can fetch it, as a picture, never as something that can run
+  const res = await fetch(`${s.base}/api/logo`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(res.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.match(res.headers.get('cache-control'), /immutable/);
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [...bytes]);
+  // the version label is public so pages can ask for the right picture; invoices carry it too
+  assert.equal((await anon.get('/api/brand')).data.logo_v, saved.data.logo_v);
+  const bill = (await billOf(s, 1)).data;
+  assert.equal((await anon.get(`/api/invoice/${bill.share_token}`)).data.shop.logo_v, saved.data.logo_v);
+  const settings = (await s.biller.get('/api/settings')).data;
+  assert.equal(JSON.stringify(settings).includes('iVBOR'), false, 'the picture is not inside settings');
+  assert.equal('logo_data' in settings, false);
+  assert.equal((await anon.get(`/api/invoice/${bill.share_token}`)).data.shop.logo_data, undefined);
+  // the change is in the activity log
+  const log = (await s.owner.get('/api/audit')).data; assert.ok((log.rows ?? log).some((r) => /logo changed/i.test(r.detail)));
+  // removing it
+  assert.equal((await s.owner.post('/api/logo/remove', {})).status, 200);
+  assert.equal((await anon.get('/api/logo')).status, 404);
+  assert.equal((await anon.get('/api/brand')).data.logo_v, '');
+});
+
+test('logo: bad pictures are refused over the wire and change nothing; a request from another website is refused', async () => {
+  const s = await seeded();
+  const good = await s.owner.put('/api/logo', { image: logoUrl() });
+  const keep = good.data.logo_v;
+  const svg = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'.repeat(3)).toString('base64')}`;
+  for (const image of [svg, 'not a picture', '', null, 5, logoUrl(new TextEncoder().encode('<script>alert(1)</script>'.repeat(5))), logoUrl(tinyPng(200_000))]) {
+    const r = await s.owner.put('/api/logo', { image });
+    assert.equal(r.status, 400, `${String(image).slice(0, 30)} must be refused`);
+  }
+  assert.equal((await s.owner.put('/api/logo', {})).status, 400);
+  assert.equal((await s.owner.get('/api/brand')).data.logo_v, keep, 'the good logo is still there');
+  const cross = await s.owner.put('/api/logo', { image: logoUrl(tinyPng(77)) }, { origin: 'https://evil.example' });
+  assert.notEqual(cross.status, 200, 'another website cannot change the logo');
+  assert.equal((await s.owner.get('/api/brand')).data.logo_v, keep);
+  // a stored type that is not a picture is never served
+  s.db.prepare("update settings set value = 'text/html' where key = 'logo_type'").run();
+  assert.equal((await s.browser().get('/api/logo')).status, 404);
 });
