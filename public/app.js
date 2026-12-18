@@ -322,7 +322,7 @@ $('dues').onclick = async (e) => {
 };
 
 // ================= SHOP SETTINGS =================
-const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays', tagline: 'sTagline', biller_max_discount_pct: 'sBillerDisc', biller_max_refund: 'sBillerRefund', biller_max_refund_day: 'sBillerRefundDay' };
+const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays', tagline: 'sTagline' };
 // Look and feel: the choice previews at once, and is only kept when Save is pressed.
 let look = { theme: 'silk', brand_color: '' };
 function drawLook() {

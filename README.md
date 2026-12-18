@@ -46,7 +46,7 @@ On an iPhone on the same Wi-Fi, open `http://<your-computer's-address>:3000`. Ty
 | Shop settings and look and feel | ✓ | |
 | Add people, reset passwords, see the activity log | ✓ | |
 
-**Biller limits** (More → Shop details → "What billers may do"; the server enforces them, and admins are never limited):
+**Biller limits** (fixed at the starting values below, with no settings screen, to keep the app simple; the server enforces them and admins are never limited. The values live in the shop's settings under `biller_max_discount_pct`, `biller_max_refund` and `biller_max_refund_day`, and the admin settings route accepts changes if one is ever needed):
 - *Discount:* at most a percentage of the bill (default 10%). Over it, the bill is refused and nothing is saved.
 - *Money handed back:* at most an amount per return or exchange (default ₹2,000) and per biller per day (default ₹10,000, counted from midnight India time). Cash, UPI and card are added together, so splitting a refund across methods does not get round it. Credit left on the customer's account is not counted, as no money leaves.
 - A blocked attempt is written to the activity log with the person's name. For more than a limit allows, the admin does it signed in on their own phone. There is no way to approve from the biller's phone.
