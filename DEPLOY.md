@@ -30,24 +30,52 @@ admin, the setup screen can never be used again.
 
 ## Use your own address
 
-Pick **one** of these.
+Cloudflare can attach a Worker to an address only if Cloudflare manages that domain's DNS. Two cases:
 
-**A. A subdomain, `tillo.fawlabs.in` (recommended).** Browsers keep different subdomains apart, so a problem in some
-other app on `fawlabs.in` cannot reach Tillo's data. In `wrangler.jsonc` add:
-
-```jsonc
-"routes": [{ "pattern": "tillo.fawlabs.in", "custom_domain": true }]
-```
-
-and run `npx wrangler deploy` again. Cloudflare creates the DNS record and the https certificate.
-
-**B. A path, `fawlabs.in/tillo`.** In `wrangler.jsonc` set `"BASE_PATH": "/tillo"` and add:
+**If the domain is on Cloudflare**, add a route in `wrangler.jsonc` and deploy again:
 
 ```jsonc
-"routes": [{ "pattern": "fawlabs.in/tillo*", "zone_name": "fawlabs.in" }]
+"routes": [{ "pattern": "tillo.example.com", "custom_domain": true }]
 ```
 
-This works, but everything on `fawlabs.in` shares one browser security boundary with Tillo.
+**If the domain is on Vercel (this is the case for `fawlabs.in`)**, your site passes `/tillo` through to the Worker.
+Add this to the `fawlabs.in` project and redeploy it. In `vercel.json`:
+
+```json
+{
+  "rewrites": [
+    { "source": "/tillo", "destination": "https://tillo.ud-ai-kumar-dev.workers.dev/tillo" },
+    { "source": "/tillo/:path*", "destination": "https://tillo.ud-ai-kumar-dev.workers.dev/tillo/:path*" }
+  ]
+}
+```
+
+or, in a Next.js project's `next.config.js`:
+
+```js
+async rewrites() {
+  return [
+    { source: '/tillo', destination: 'https://tillo.ud-ai-kumar-dev.workers.dev/tillo' },
+    { source: '/tillo/:path*', destination: 'https://tillo.ud-ai-kumar-dev.workers.dev/tillo/:path*' },
+  ];
+}
+```
+
+How Tillo copes with being behind another site:
+
+- `BASE_PATH` is `/tillo` and `PUBLIC_HOST` is `fawlabs.in` (both in `wrangler.jsonc`).
+- `/tillo` and `/tillo/` both show the app, with no redirect between them. Vercel strips trailing slashes, so a redirect on
+  Tillo's side would loop forever.
+- Tillo believes the `x-forwarded-host` header only when it says exactly `fawlabs.in`. It uses that to decide whether a
+  request really came from a page on `fawlabs.in` (the protection against other websites acting as a signed-in user).
+- The sign-in rate limit counts the visitor's own address from `x-forwarded-for`. If that header is missing it counts none,
+  so the whole shop is never locked out together; the per-person lockout (5 wrong passwords) still applies.
+- **Check after adding the rewrite:** open `fawlabs.in/tillo` and try to sign in. If you see "Request came from another site",
+  Vercel is not passing `x-forwarded-host` through; tell me and I will adapt.
+- Everything then travels through your Vercel project, so it counts against its bandwidth, and Vercel's free (Hobby) plan is
+  for non-commercial use only. Check the plan before real customers rely on it.
+
+If you would rather have no dependency on the Vercel site, put Tillo on its own domain that lives on Cloudflare.
 
 ## Camera scanning
 
@@ -84,6 +112,7 @@ project was built and tested with. You don't need `cf`.
 | Name | Meaning |
 |---|---|
 | `BASE_PATH` | `""` for a domain or subdomain, `"/tillo"` for a path |
+| `PUBLIC_HOST` | The public address, when another site (such as `fawlabs.in` on Vercel) passes requests through |
 | `COOKIE_SECURE` | `"1"`: the sign-in cookie only travels over https |
 | `TRUST_PROXY` | `"1"`: use Cloudflare's visitor address for sign-in rate limits |
 | `PBKDF2_ITERATIONS` | Password hashing cost (see above) |

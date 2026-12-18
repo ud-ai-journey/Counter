@@ -169,7 +169,7 @@ function finishBill(bill) {
   $('done').innerHTML = `<div class="msg ok"><strong>Saved ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}
     ${(bill.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>
     <a href="${link}" target="_blank"><button class="primary" style="margin-top:0">View / print invoice</button></a>
-    ${wa ? `<a href="${wa}" target="_blank"><button class="primary">Send on WhatsApp</button></a>` : '<p class="muted">Add a mobile number next time to send on WhatsApp.</p>'}
+    ${wa ? `<a href="${wa}" target="_blank"><button class="primary cta">Send on WhatsApp</button></a>` : '<p class="muted">Add a mobile number next time to send on WhatsApp.</p>'}
     <button class="ghost" id="newBill" style="width:100%;margin-top:12px">New bill</button>`;
   $('checkout').hidden = true; $('cart').innerHTML = ''; $('scanMsg').innerHTML = '';
   $('newBill').onclick = () => {
@@ -499,7 +499,7 @@ async function loadOrders() {
       ${o.tailor ? `<div class="muted" style="margin-top:4px">Tailor: ${esc(o.tailor)}</div>` : ''}
       ${open ? `<div class="row" style="margin-top:10px"><select data-status="${o.id}" style="width:auto">
         ${['received', 'cutting', 'stitching', 'ready'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${STATUS_NAMES[s]}</option>`).join('')}</select>
-        ${o.status === 'ready' ? `<button class="primary" style="margin:0;width:auto;padding:10px 14px" data-deliver="${o.id}">Deliver</button>` : ''}</div>
+        ${o.status === 'ready' ? `<button class="primary cta" style="margin:0;width:auto;padding:10px 14px" data-deliver="${o.id}">Deliver</button>` : ''}</div>
         <div class="row" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start">
           <a href="jobsheet.html?id=${o.id}" target="_blank"><button class="ghost">Job sheet</button></a>
           <button class="ghost" data-tailor="${o.id}">Tailor</button>
@@ -559,7 +559,7 @@ function openDeliver(o) {
     <div class="grid2"><div><label>Cash</label><input id="dvCash" inputmode="decimal"></div><div><label>UPI</label><input id="dvUpi" inputmode="decimal"></div><div><label>Card</label><input id="dvCard" inputmode="decimal"></div></div>
     <div class="row" style="margin-top:8px"><button class="ghost" data-dfull="dvCash">All cash</button><button class="ghost" data-dfull="dvUpi">All UPI</button><button class="ghost" data-dfull="dvCard">All card</button></div>
     <div id="dvTotals" class="row" style="margin-top:10px"></div><div id="dvMsg"></div>
-    <button class="primary" id="dvConfirm">Make invoice and hand over</button></div>`;
+    <button class="primary cta" id="dvConfirm">Make invoice and hand over</button></div>`;
   const toPay = () => Math.max(o.total_paise - toPaise($('dvDisc').value) - o.paid_paise, 0);
   const recalc = () => {
     const left = toPay() - toPaise($('dvCash').value) - toPaise($('dvUpi').value) - toPaise($('dvCard').value);
@@ -585,7 +585,7 @@ function openDeliver(o) {
         (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
       panel.innerHTML = `<div class="msg ok"><strong>Delivered. Invoice ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>
         <a href="${link}" target="_blank"><button class="primary" style="margin-top:0">View / print invoice</button></a>
-        <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary">Send on WhatsApp</button></a>`;
+        <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary cta">Send on WhatsApp</button></a>`;
       loadOrders();
     } catch (err) { msg($('dvMsg'), esc(err.message)); $('dvConfirm').disabled = false; }
   };
@@ -856,7 +856,7 @@ function finishReturn(cn, bill) {
     ${bill ? `<div>New invoice <strong>${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>` : ''}</div>
     <a href="${cnLink}" target="_blank"><button class="primary" style="margin-top:0">View / print credit note</button></a>
     ${bill ? `<a href="${invLink}" target="_blank"><button class="primary">View / print new invoice</button></a>` : ''}
-    ${wa ? `<a href="${wa}" target="_blank"><button class="primary">Send on WhatsApp</button></a>` : ''}`;
+    ${wa ? `<a href="${wa}" target="_blank"><button class="primary cta">Send on WhatsApp</button></a>` : ''}`;
   $('rtSave').hidden = true; $('rtSaveMsg').innerHTML = '';
   rtDone = true;
 }
@@ -1056,7 +1056,7 @@ async function loadHome() {
   const paidOut = d.collected_today.reduce((a, x) => a + x.paid_to_suppliers_paise, 0);
   const inRows = d.collected_today.filter((x) => x.received_paise || x.refunded_paise);
   $('hmCollected').innerHTML = `<div class="muted">Money in today</div>` + (inRows.length
-    ? inRows.map((x) => `<div class="row" style="margin-top:6px"><span>${label[x.method]}</span><span><strong>${rp(x.received_paise)}</strong>${x.refunded_paise ? ` <span class="muted">· ${rp(x.refunded_paise)} refunded</span>` : ''}</span></div>`).join('')
+    ? inRows.map((x) => `<div class="row" style="margin-top:6px"><span><i class="dot ${x.method}"></i>${label[x.method]}</span><span><strong>${rp(x.received_paise)}</strong>${x.refunded_paise ? ` <span class="muted">· ${rp(x.refunded_paise)} refunded</span>` : ''}</span></div>`).join('')
     : '<div class="muted" style="margin-top:6px">Nothing yet.</div>')
     + (paidOut ? `<div class="muted" style="margin-top:8px">Paid to suppliers today: ${rp(paidOut)}</div>` : '');
 
@@ -1068,15 +1068,15 @@ async function loadHome() {
 
   const a = d.attention, parts = [];
   const late = (due) => Math.max(1, Math.round((new Date(d.today) - new Date(due)) / 86400000));
-  if (a.overdue_orders.count) parts.push(`<div class="card"><div class="row"><strong class="low">${a.overdue_orders.count} stitching order${a.overdue_orders.count === 1 ? '' : 's'} late</strong><button class="ghost" data-go="orders">Open orders</button></div>
+  if (a.overdue_orders.count) parts.push(`<div class="card att late"><div class="row"><strong class="low">${a.overdue_orders.count} stitching order${a.overdue_orders.count === 1 ? '' : 's'} late</strong><button class="ghost" data-go="orders">Open orders</button></div>
     ${a.overdue_orders.orders.slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px">${esc(o.order_no)} · ${esc(o.customer_name || 'Customer')} · ${late(o.due_date)} day${late(o.due_date) === 1 ? '' : 's'} late</div>`).join('')}</div>`);
-  if (a.ready_orders.count) parts.push(`<div class="card"><div class="row"><strong>${a.ready_orders.count} order${a.ready_orders.count === 1 ? '' : 's'} ready for pickup</strong><button class="ghost" data-go="orders">Open orders</button></div>
+  if (a.ready_orders.count) parts.push(`<div class="card att ready"><div class="row"><strong>${a.ready_orders.count} order${a.ready_orders.count === 1 ? '' : 's'} ready for pickup</strong><button class="ghost" data-go="orders">Open orders</button></div>
     ${a.ready_orders.orders.slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px">${esc(o.order_no)} · ${esc(o.customer_name || 'Customer')}${o.balance_paise > 0 ? ' · balance ' + rp(o.balance_paise) : ''}</div>`).join('')}</div>`);
-  if (a.out_of_stock.count) parts.push(`<div class="card"><div class="row"><strong class="low">${a.out_of_stock.count} item${a.out_of_stock.count === 1 ? '' : 's'} out of stock</strong><button class="ghost" data-go="stock">Open stock</button></div>
+  if (a.out_of_stock.count) parts.push(`<div class="card att stock"><div class="row"><strong class="low">${a.out_of_stock.count} item${a.out_of_stock.count === 1 ? '' : 's'} out of stock</strong><button class="ghost" data-go="stock">Open stock</button></div>
     ${a.out_of_stock.items.slice(0, 4).map((i) => `<div class="muted" style="margin-top:4px">${esc(i.name)}${i.descr ? ' · ' + esc(i.descr) : ''}${i.qty < 0 ? ' · counted ' + i.qty : ''}</div>`).join('')}</div>`);
-  if (a.customers_owing.count) parts.push(`<div class="card"><div class="row"><strong>Customers owe ${rp(d.dues.customers_owe_paise)}</strong><button class="ghost" data-go="dues">Open dues</button></div>
+  if (a.customers_owing.count) parts.push(`<div class="card att dues"><div class="row"><strong>Customers owe ${rp(d.dues.customers_owe_paise)}</strong><button class="ghost" data-go="dues">Open dues</button></div>
     ${a.customers_owing.top.slice(0, 3).map((c) => `<div class="row muted" style="margin-top:4px"><span>${esc(c.name || c.mobile)}</span><span>${rp(c.balance_paise)}</span></div>`).join('')}</div>`);
-  if (d.dues.owed_to_suppliers_paise > 0) parts.push(`<div class="card"><div class="row"><strong>You owe suppliers ${rp(d.dues.owed_to_suppliers_paise)}</strong><button class="ghost" data-go="dues-suppliers">Open</button></div></div>`);
+  if (d.dues.owed_to_suppliers_paise > 0) parts.push(`<div class="card att dues"><div class="row"><strong>You owe suppliers ${rp(d.dues.owed_to_suppliers_paise)}</strong><button class="ghost" data-go="dues-suppliers">Open</button></div></div>`);
   $('hmAttention').innerHTML = parts.join('') || '<p class="muted">All clear: nothing late, nothing out of stock, nobody owing.</p>';
 
   drawHomeStaff();
@@ -1088,7 +1088,7 @@ async function loadHome() {
 function drawHomeStaff() {
   $('hmStaffToday').classList.toggle('on', hmStaffRange === 'today'); $('hmStaffMonth').classList.toggle('on', hmStaffRange === 'month');
   const rows = hmData ? hmData.staff[hmStaffRange] : [];
-  $('hmStaff').innerHTML = rows.length ? `<table class="t">${rows.map((x) => `<tr><td>${esc(x.name)}<div class="muted">${x.bills} bill${x.bills === 1 ? '' : 's'}${x.returns ? ` · ${x.returns} return${x.returns === 1 ? '' : 's'}` : ''}</div></td><td><strong>${rp(x.net_paise)}</strong></td></tr>`).join('')}</table>`
+  $('hmStaff').innerHTML = rows.length ? rows.map((x) => `<div class="row" style="padding:8px 0"><div class="row" style="justify-content:flex-start;gap:12px"><div class="av">${esc((x.name || '?').trim().charAt(0).toUpperCase())}</div><div>${esc(x.name)}<div class="muted">${x.bills} bill${x.bills === 1 ? '' : 's'}${x.returns ? ` · ${x.returns} return${x.returns === 1 ? '' : 's'}` : ''}</div></div></div><strong>${rp(x.net_paise)}</strong></div>`).join('')
     : `<div class="muted">No sales ${hmStaffRange === 'today' ? 'today' : 'this month'} yet.</div>`;
 }
 $('hmStaffToday').onclick = () => { hmStaffRange = 'today'; drawHomeStaff(); };

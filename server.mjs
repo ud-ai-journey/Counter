@@ -9,7 +9,7 @@ export { cleanBase, createApi };
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const readAsset = async (rel) => { try { return new Uint8Array(await readFile(join(root, rel))); } catch (e) { if (e.code === 'ENOENT' || e.code === 'EISDIR') return null; throw e; } };
-const FORWARD = ['cookie', 'origin', 'content-type', 'content-length', 'x-forwarded-proto', 'x-forwarded-for', 'cf-connecting-ip', 'user-agent'];
+const FORWARD = ['cookie', 'origin', 'content-type', 'content-length', 'x-forwarded-proto', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'cf-connecting-ip', 'user-agent'];
 
 // Local server: turns Node's request into a standard Request, runs the app, and writes the Response back.
 export function createServer(db, options = {}) {

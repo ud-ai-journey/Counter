@@ -12,3 +12,8 @@ If a vector (SVG) or higher-resolution version exists, replace `public/icon-*.pn
 
 - `tillo-logo-source.png`: the original image.
 - `tillo-icon-source.png`: the square icon, 580 px, corners filled so the phone can round them itself.
+
+## Fonts
+
+The landing page headings use **Plus Jakarta Sans** (SIL Open Font License 1.1), the Latin subset, self-hosted at `public/fonts/plus-jakarta-sans-latin.woff2`.
+The licence text is `public/fonts/OFL-plus-jakarta-sans.txt`; keep it next to the font file. The app itself uses the phone's own system font.

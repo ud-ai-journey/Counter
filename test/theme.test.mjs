@@ -94,3 +94,24 @@ test('the sign-in screen and More credit fawlabs.in, with a safe external link',
   for (const [, attrs] of links) assert.match(attrs, /rel="noopener"/);
   assert.ok(html.includes('Powered by <a href="https://fawlabs.in"'));
 });
+
+test('the extra colours worked out for every theme are readable: main-action text, teal text, and the header gradient', () => {
+  for (const [id, base] of Object.entries(Theme.THEMES)) {
+    for (const custom of [false, true]) {
+      if (custom && base.dark) continue;
+      const t = Theme.resolve({ theme: id, brand_color: custom ? '#ffd700' : '' });
+      const d = Theme.derive(t);
+      const label = `${id}${custom ? ' + own colour' : ''}`;
+      assert.ok(Theme.contrast(Theme.pickOn(d.accent), d.accent) >= 4.5, `${label}: text on the main-action colour`);
+      assert.ok(Theme.contrast(d.secondaryText, t.card) >= 4.5, `${label}: teal text on cards (${d.secondaryText})`);
+      assert.ok(Theme.contrast(d.secondaryText, d.secondarySoft) >= 4.5, `${label}: teal text on its soft tint`);
+      assert.ok(Theme.contrast(t.brand, d.accentSoft) >= 4.5, `${label}: brand text on the soft lime tint`);
+      assert.ok(Theme.contrast(t.onBrand, d.heroFrom) >= 4.5 && Theme.contrast(t.onBrand, d.heroTo) >= 4.5, `${label}: header text on both ends of the gradient`);
+    }
+  }
+  const tillo = Theme.derive(Theme.resolve({ theme: 'tillo' }));
+  assert.equal(tillo.secondary, '#04a99f'); assert.equal(tillo.accent, '#a0cd0f');
+  assert.notEqual(tillo.heroTo, tillo.heroFrom); // the default theme's header really is a gradient
+  const own = Theme.derive(Theme.resolve({ theme: 'tillo', brand_color: '#336699' }));
+  assert.equal(own.heroTo, own.heroFrom);          // an own colour stays one flat colour
+});

@@ -279,13 +279,16 @@ test('the home-screen manifest carries the shop name and colour, and needs no si
 });
 
 // ---- served from a sub-path, as in fawlabs.in/tillo
-test('under /tillo: the app, the API and the cookie all live there, and /tillo redirects to /tillo/', async () => {
+test('under /tillo: the app, the API and the cookie all live there; /tillo and /tillo/ both show the app, with no redirect', async () => {
   const s = await boot({ basePath: '/tillo' });
   const raw = (p, init = {}) => fetch(s.base + p, { redirect: 'manual', ...init });
-  const redirect = await raw('/tillo?x=1');
-  assert.equal(redirect.status, 301); assert.equal(redirect.headers.get('location'), '/tillo/?x=1');
+  // No redirect either way: a site in front that strips trailing slashes would otherwise bounce visitors between the two forms forever.
+  for (const p of ['/tillo', '/tillo/', '/tillo?x=1']) {
+    const r = await raw(p);
+    assert.equal(r.status, 200, p);
+    assert.ok((await r.text()).includes('<base href="/tillo/">'), `${p}: pages must learn their base`);
+  }
   const page = await (await raw('/tillo/')).text();
-  assert.ok(page.includes('<base href="/tillo/">'), 'pages must learn their base');
   assert.ok((await (await raw('/tillo/invoice.html')).text()).includes('<base href="/tillo/">'));
   assert.equal((await raw('/tillo/theme.js')).status, 200);
 
@@ -367,5 +370,63 @@ test('the dashboard is for admins, and a delivered order counts as the sale of w
   assert.equal(s.db.prepare('select created_by from bills where id = ?').get(done.bill.id).created_by, priya);
   const d = (await s.owner.get('/api/dashboard')).data;
   assert.deepEqual(d.staff.today.map((x) => [x.name, x.bills, x.sales_paise]), [['Priya', 1, 80000]]);
+  await s.close();
+});
+
+test('behind a front site (fawlabs.in passing /tillo through): its public address is trusted only when it matches exactly', async () => {
+  const s = await boot({ basePath: '/tillo', publicHost: 'fawlabs.in', trustProxy: true });
+  const send = (path, body, headers) => fetch(s.base + path, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const via = (ip, extra = {}) => ({ 'x-forwarded-host': 'fawlabs.in', origin: 'https://fawlabs.in', ...(ip ? { 'x-forwarded-for': ip } : {}), ...extra });
+  const owner = { name: 'O', username: 'owner', password: 'correct horse' };
+
+  // a browser on fawlabs.in, reaching the app through the front site, can sign up and sign in
+  assert.equal((await fetch(s.base + '/tillo')).status, 200);
+  assert.equal((await send('/tillo/api/auth/setup', owner, via('203.0.113.9'))).status, 201);
+  assert.equal((await send('/tillo/api/auth/login', owner, via('203.0.113.9'))).status, 200);
+
+  // but another site cannot act as that browser, and nobody can borrow the public address by just claiming it
+  assert.equal((await send('/tillo/api/auth/login', owner, via('203.0.113.9', { origin: 'https://evil.example' }))).status, 403);
+  assert.equal((await send('/tillo/api/auth/login', owner, { 'x-forwarded-host': 'evil.example', origin: 'https://evil.example' })).status, 403); // a host we do not know is not believed
+  assert.equal((await send('/tillo/api/auth/login', owner, { origin: 'https://fawlabs.in' })).status, 403);                                         // a direct call cannot use the public address
+  assert.equal((await send('/tillo/api/auth/login', owner, { 'x-forwarded-host': 'evil.example', origin: 'https://fawlabs.in' })).status, 403);     // a wrong forwarded host cannot make the public address count
+  assert.equal((await send('/tillo/api/auth/login', owner, { 'x-forwarded-host': 'fawlabs.in.evil.example', origin: 'https://fawlabs.in.evil.example' })).status, 403);
+
+  // the sign-in limit counts the real visitor, not the front site: one visitor is stopped, another is not
+  let last;
+  for (let i = 0; i < 31; i++) last = await send('/tillo/api/auth/login', { username: 'nobody' + i, password: 'guess guess' }, via('198.51.100.1'));
+  assert.equal(last.status, 429);
+  assert.equal((await send('/tillo/api/auth/login', { username: 'someone', password: 'guess guess' }, via('198.51.100.2'))).status, 401);
+
+  // with no visitor address at all, nobody is lumped into one bucket and locked out together
+  for (let i = 0; i < 40; i++) last = await send('/tillo/api/auth/login', { username: 'anon' + i, password: 'guess guess' }, via(null));
+  assert.equal(last.status, 401);
+  await s.close();
+});
+
+test('clean addresses: /welcome shows the landing page, under /tillo too, and nothing private is reachable this way', async () => {
+  for (const options of [{}, { basePath: '/tillo' }]) {
+    const s = await boot(options);
+    const root = options.basePath ?? '';
+    const page = await fetch(`${s.base}${root}/welcome`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    const text = await page.text();
+    assert.ok(text.includes(`<base href="${root}/">`) && text.includes('Billing and stock for'));
+    assert.equal((await fetch(`${s.base}${root}/welcome.html`)).status, 200);
+    for (const p of ['/nothing-here', '/server', '/auth', '/db', '/package', '/worker']) assert.equal((await fetch(`${s.base}${root}${p}`)).status, 404, p); // no .html file of that name: no guessing at source files
+    const api = await fetch(`${s.base}${root}/api/welcome`);                                                                                    // the API is still the API: an unknown route is a JSON "not found", never a page
+    assert.equal(api.status, 404); assert.match(api.headers.get('content-type'), /json/);
+    await s.close();
+  }
+});
+
+test('the server labels files correctly: pictures, fonts and text', async () => {
+  const s = await boot();
+  const type = async (p) => (await fetch(s.base + p)).headers.get('content-type');
+  assert.equal(await type('/brand/shots/home.jpg'), 'image/jpeg');
+  assert.equal(await type('/icon-192.png'), 'image/png');
+  assert.equal(await type('/fonts/plus-jakarta-sans-latin.woff2'), 'font/woff2');
+  assert.match(await type('/fonts/OFL-plus-jakarta-sans.txt'), /text\/plain/);
+  assert.match(await type('/welcome'), /text\/html/);
   await s.close();
 });

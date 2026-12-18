@@ -8,7 +8,7 @@
 
   // The first entry is the default. `docBrand` is the colour used on printed/shared documents (always on white paper).
   const THEMES = {
-    tillo:    { name: 'Tillo',           note: 'Deep green with lime',   dark: false, display: SANS,  ...LIGHT, brand: '#004441', accent: '#a0cd0f', soft: '#e3efed', bg: '#f5f9f8', ink: '#0e1f1d', muted: '#536966', line: '#d8e3e1' },
+    tillo:    { name: 'Tillo',           note: 'Deep green with lime',   dark: false, display: SANS,  ...LIGHT, brand: '#004441', accent: '#a0cd0f', secondary: '#04a99f', soft: '#e3efed', bg: '#f5f9f8', ink: '#0e1f1d', muted: '#536966', line: '#d8e3e1' },
     silk:     { name: 'Saree Silk',      note: 'Deep maroon on ivory',   dark: false, display: SERIF, ...LIGHT, brand: '#7a1f4d', soft: '#f3e8ee', bg: '#fbf8f9', ink: '#241a20', muted: '#6f6169', line: '#e6dde2' },
     zari:     { name: 'Temple Zari',     note: 'Antique gold on cream',  dark: false, display: SERIF, ...LIGHT, brand: '#7a5200', soft: '#f6ecd6', bg: '#fcfaf4', ink: '#2a2218', muted: '#6b6253', line: '#e8e0cc' },
     jasmine:  { name: 'Jasmine',         note: 'Fresh green, light',     dark: false, display: SANS,  ...LIGHT, brand: '#1d6b57', soft: '#e3f1ec', bg: '#f7faf8', ink: '#15241f', muted: '#587068', line: '#dbe7e2' },
@@ -36,6 +36,34 @@
     return c;
   }
 
+  // Text on a coloured surface: white or near-black, whichever reads better.
+  const DARK_TEXT = '#0e1f1d';
+  const pickOn = (bg) => (contrast(bg, '#ffffff') >= contrast(bg, DARK_TEXT) ? '#ffffff' : DARK_TEXT);
+  // Move a colour towards black (or white, on dark themes) until it is readable as text on every surface given.
+  function readableText(color, surfaces, towards) {
+    let c = color.toLowerCase();
+    for (let i = 0; i < 40 && surfaces.some((sf) => contrast(c, sf) < 4.6); i++) c = mix(c, towards, 0.08);
+    return c;
+  }
+
+  // Everything the screens use beyond the basic palette, worked out from the theme's own colours so every theme keeps working:
+  // the lime "main action" colour and its text, the teal for secondary information, soft tints, and the header's gradient.
+  function derive(t) {
+    const accent = t.accent || t.brand, secondary = t.secondary || accent;
+    const wash = t.dark ? t.bg : '#ffffff';                  // tints fade towards the page, so they stay quiet on both light and dark
+    const heroTo = t.secondary && !t.custom ? mix(t.brand, secondary, t.dark ? 0 : 0.38) : t.brand;
+    const secondarySoft = mix(secondary, wash, t.dark ? 0.78 : 0.86);
+    let k = t.dark ? 0.78 : 0.72;                              // the soft lime tint behind the active tab: lighter until the brand colour reads on it
+    while (contrast(t.brand, mix(accent, wash, k)) < 4.5 && k < 0.97) k += 0.03;
+    const accentSoft = mix(accent, wash, k);
+    return {
+      accent, onAccent: pickOn(accent), secondary,
+      secondaryText: readableText(secondary, [t.card, secondarySoft], t.dark ? '#ffffff' : '#000000'),
+      accentSoft, secondarySoft,
+      heroFrom: t.brand, heroTo: contrast(heroTo, t.onBrand) >= 4.5 ? heroTo : t.brand,
+    };
+  }
+
   function resolve(settings) {
     const s = settings || {};
     const t = THEMES[s.theme] || THEMES[DEFAULT];
@@ -44,6 +72,7 @@
       out.brand = readableBrand(s.brand_color);
       out.soft = mix(out.brand, '#ffffff', 0.9);
       out.accent = out.brand;
+      out.secondary = out.brand;
       out.custom = true;
     }
     out.docBrand = t.docBrand || out.brand;
@@ -57,17 +86,20 @@
     const set = (k, v) => el.style.setProperty('--' + k, v);
     set('brand', doc ? t.docBrand : t.brand);
     set('display', t.display);
-    set('accent', t.accent || t.brand);  // a small decorative colour (never used for text)
     if (!doc) {
       for (const k of ['soft', 'bg', 'card', 'ink', 'muted', 'line', 'ok', 'ok-soft', 'bad', 'bad-soft']) {
         set(k, t[k.replace(/-(\w)/g, (_, c) => c.toUpperCase())]);
       }
       set('on-brand', t.onBrand);
+      const d = derive(t);
+      for (const [k, v] of Object.entries({ accent: d.accent, 'on-accent': d.onAccent, secondary: d.secondary, 'secondary-text': d.secondaryText,
+        'accent-soft': d.accentSoft, 'secondary-soft': d.secondarySoft, 'hero-from': d.heroFrom, 'hero-to': d.heroTo })) set(k, v);
       el.style.colorScheme = t.dark ? 'dark' : 'light';
       const meta = root.document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', t.brand);
     } else {
       set('soft', mix(t.docBrand, '#ffffff', 0.9));
+      set('accent', derive(t).accent);   // the thin stripe on printed pages
     }
     el.dataset.theme = t.id;
     const name = (settings && settings.shop_name) || '';
@@ -81,7 +113,7 @@
     try { localStorage.setItem(KEY, JSON.stringify({ theme: settings.theme, brand_color: settings.brand_color, shop_name: settings.shop_name, tagline: settings.tagline })); } catch (e) { /* private mode */ }
   }
 
-  const api = { THEMES, DEFAULT, contrast, mix, isHex, readableBrand, resolve, apply, remember };
+  const api = { THEMES, DEFAULT, contrast, mix, isHex, readableBrand, pickOn, derive, resolve, apply, remember };
   root.Theme = api;
 
   if (root.document && root.document.documentElement && root.localStorage) {

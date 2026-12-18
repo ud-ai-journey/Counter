@@ -19,7 +19,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShopDO"] }],
 
   "vars": {
-    "BASE_PATH": "",            // "/tillo" to serve from fawlabs.in/tillo; leave empty for a subdomain such as tillo.fawlabs.in
+    "BASE_PATH": "/tillo",      // the app lives at /tillo (fawlabs.in/tillo); it also still answers on the workers.dev address
+    "PUBLIC_HOST": "fawlabs.in", // the address visitors use when fawlabs.in (on Vercel) passes /tillo through to this Worker
     "COOKIE_SECURE": "1",       // sign-in cookie only over https
     "TRUST_PROXY": "1",         // Cloudflare tells us the visitor's real address
     "PBKDF2_ITERATIONS": "100000"

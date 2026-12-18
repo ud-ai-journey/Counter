@@ -114,15 +114,22 @@ test('on Cloudflare each shop is its own database: another shop name starts empt
   assert.equal((await owner.get('/api/auth/me')).data.user.name, 'Owner');
 });
 
-test('on Cloudflare under /tillo: pages, API, cookie and home-screen file all live there', { timeout: 120000 }, async () => {
+test('on Cloudflare under /tillo, behind a front site at fawlabs.in: pages, API, cookie and home-screen file all work', { timeout: 120000 }, async () => {
   await worker.stop();
-  worker = await startWorker({ BASE_PATH: '/tillo' }, mkdtempSync(join(tmpdir(), 'tillo-e2e-base-')));
+  worker = await startWorker({ BASE_PATH: '/tillo', PUBLIC_HOST: 'fawlabs.in' }, mkdtempSync(join(tmpdir(), 'tillo-e2e-base-')));
   const raw = (p, init = {}) => fetch(worker.base + p, { redirect: 'manual', ...init });
-  const redirect = await raw('/tillo');
-  assert.equal(redirect.status, 301); assert.equal(redirect.headers.get('location'), '/tillo/');
-  assert.ok((await (await raw('/tillo/')).text()).includes('<base href="/tillo/">'));
+  for (const p of ['/tillo', '/tillo/']) { // both forms show the app, with no redirect between them
+    const r = await raw(p);
+    assert.equal(r.status, 200, p);
+    assert.ok((await r.text()).includes('<base href="/tillo/">'));
+  }
   assert.equal((await raw('/tillo/icon-192.png')).status, 200);
-  const setup = await raw('/tillo/api/auth/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'O', username: 'owner', password: 'correct horse' }) });
+  // what Vercel sends when it passes fawlabs.in/tillo through: the visitor's browser says Origin fawlabs.in, the proxy says so too
+  const viaVercel = { 'content-type': 'application/json', origin: 'https://fawlabs.in', 'x-forwarded-host': 'fawlabs.in', 'x-forwarded-for': '203.0.113.7' };
+  const body = JSON.stringify({ name: 'O', username: 'owner', password: 'correct horse' });
+  assert.equal((await raw('/tillo/api/auth/setup', { method: 'POST', headers: { ...viaVercel, origin: 'https://evil.example' }, body })).status, 403);   // another site is refused
+  assert.equal((await raw('/tillo/api/auth/setup', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://fawlabs.in' }, body })).status, 403); // claiming the address without the proxy is refused
+  const setup = await raw('/tillo/api/auth/setup', { method: 'POST', headers: viaVercel, body });
   assert.equal(setup.status, 201);
   assert.match(setup.headers.get('set-cookie'), /Path=\/tillo;/);
   const m = await (await raw('/tillo/manifest.webmanifest')).json();

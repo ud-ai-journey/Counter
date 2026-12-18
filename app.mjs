@@ -10,7 +10,7 @@ import * as auth from './auth.mjs';
 // This file speaks only standard web Request/Response, so the same code runs in Node (local use and tests, see server.mjs)
 // and inside a Cloudflare Durable Object (see worker.mjs).
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.txt': 'text/plain', '.webmanifest': 'application/manifest+json' };
 
 const { Bad } = billing;
 
@@ -125,12 +125,14 @@ const SECURITY = {
 };
 const reply = (status, data, extra = {}) => new Response(JSON.stringify(data), { status, headers: { ...SECURITY, 'content-type': 'application/json', 'cache-control': 'no-store', ...extra } });
 
-// Served from a sub-path: /tillo goes to /tillo/, and /tillo/x is handled as /x. A proxy that already
-// removes the prefix before forwarding also works, because a path without the prefix is taken as it is.
+// Served from a sub-path: /tillo and /tillo/ both show the app, and /tillo/x is handled as /x. There is deliberately no redirect
+// between /tillo and /tillo/: a site in front (Vercel, for example) may strip trailing slashes, and two redirects would loop.
+// Pages still find their files because every page carries a <base> tag. A proxy that already removes the prefix before
+// forwarding also works, because a path without the prefix is taken as it is.
 export function stripBase(url, base) {
   const path = url.pathname;
   if (!base) return { path };
-  if (path === base) return { redirect: new Response(null, { status: 301, headers: { ...SECURITY, location: base + '/' + url.search } }) };
+  if (path === base) return { path: '/' };
   return { path: path.startsWith(base + '/') ? path.slice(base.length) : path };
 }
 
@@ -143,11 +145,12 @@ export async function serveStatic(url, { base = '', readAsset }) {
   return staticFile(s.path, base, readAsset);
 }
 async function staticFile(path, base, readAsset) {
-  const rel = path === '/' ? '/index.html' : path;
+  let rel = path === '/' ? '/index.html' : path;
   let parts;
   try { parts = rel.split('/').map(decodeURIComponent); } catch { return reply(400, { error: 'Bad path' }); }
   if (parts.some((p, i) => i > 0 && (p === '..' || p.startsWith('.') || p.includes('\\') || p.includes('\0')))) return reply(400, { error: 'Bad path' });
-  const bytes = await readAsset(rel);
+  let bytes = await readAsset(rel);
+  if (!bytes && !ext(rel)) { bytes = await readAsset(rel + '.html'); if (bytes) rel += '.html'; } // clean addresses: /welcome shows welcome.html
   if (!bytes) return reply(404, { error: 'Not found' });
   // Every page learns where it lives from a <base> tag, so all its relative addresses (api/..., invoice.html) resolve under the sub-path.
   const body = ext(rel) === '.html' ? new TextDecoder().decode(bytes).replace('<head>', `<head>\n<base href="${base}/">`) : bytes;
@@ -165,9 +168,15 @@ export function createApp(db, options = {}) {
   const setupCode = options.setupCode ?? env.SETUP_CODE ?? '';
   const trustProxy = options.trustProxy ?? env.TRUST_PROXY === '1';
   const now = options.now ?? (() => Date.now());
+  // When another site fronts this app (fawlabs.in on Vercel passing /tillo through), the request arrives from that site's servers.
+  // It says which address the visitor really used in x-forwarded-host. We believe that only when it names exactly PUBLIC_HOST.
+  const publicHost = String(options.publicHost ?? env.PUBLIC_HOST ?? '').trim().toLowerCase();
+  const firstOf = (request, name) => String(request.headers.get(name) ?? '').split(',')[0].trim();
+  const viaProxy = (request) => !!publicHost && firstOf(request, 'x-forwarded-host').toLowerCase() === publicHost;
 
   const tries = new Map(); // per address: sign-in attempts in the last 10 minutes (a slow guesser across many usernames still gets stopped)
   const tooMany = (ip) => {
+    if (!ip) return false; // no visitor address to count (see clientIp): the per-person lockout still applies
     const t = now(), list = (tries.get(ip) ?? []).filter((x) => t - x < 600_000);
     list.push(t); tries.set(ip, list);
     if (tries.size > 5000) for (const [k, v] of tries) if (!v.some((x) => t - x < 600_000)) tries.delete(k);
@@ -184,7 +193,13 @@ export function createApp(db, options = {}) {
   const cookies = (request) => Object.fromEntries(String(request.headers.get('cookie') ?? '').split(';').map((p) => p.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, v.join('=')]));
   const isHttps = (request) => secureCookie || (trustProxy && request.headers.get('x-forwarded-proto') === 'https');
   const sessionCookie = (request, token, maxAge) => `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=${base || '/'}; Max-Age=${maxAge}${isHttps(request) ? '; Secure' : ''}`;
-  const clientIp = (request, extra) => (trustProxy && String(request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim()) || extra.ip || '';
+  // The visitor's address, for the sign-in rate limit. Through the fronting site, the connection comes from its servers, so
+  // counting that address would put every visitor in one bucket: use the forwarded visitor address, or count none at all.
+  const clientIp = (request, extra) => {
+    if (!trustProxy) return extra.ip || '';
+    if (viaProxy(request)) return firstOf(request, 'x-forwarded-for') || firstOf(request, 'x-real-ip');
+    return firstOf(request, 'cf-connecting-ip') || firstOf(request, 'x-forwarded-for') || extra.ip || '';
+  };
 
   // Remember who made a record. Only fills a blank, so replaying a saved request cannot change the author.
   const madeBy = (table, id, user) => { if (id) db.prepare(`update ${table} set created_by = ? where id = ? and created_by is null`).run(user.id, id); };
@@ -269,8 +284,9 @@ export function createApp(db, options = {}) {
         if (method !== 'GET' && method !== 'HEAD') {
           const origin = request.headers.get('origin');
           let originHost = null;
-          try { originHost = origin ? new URL(origin).host : url.host; } catch { /* "null" origin: treated as another site */ }
-          if (originHost !== url.host) throw new auth.Denied('Request came from another site', 403, 'origin');
+          const host = viaProxy(request) ? publicHost : url.host; // the address the visitor's browser used
+          try { originHost = origin ? new URL(origin).host : host; } catch { /* "null" origin: treated as another site */ }
+          if (originHost !== host) throw new auth.Denied('Request came from another site', 403, 'origin');
           if (!String(request.headers.get('content-type') ?? '').startsWith('application/json')) throw new auth.Denied('Requests must be JSON', 415, 'type');
         }
         // sign in / out / setup / change own password are handled first: they need their own cookie handling

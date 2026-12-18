@@ -54,14 +54,22 @@ A test walks that table and checks each route for each kind of user.
 |---|---|
 | `PORT` | Port to listen on (default 3000) |
 | `BASE_PATH` | Where the app lives on its domain, e.g. `/tillo` for `fawlabs.in/tillo`. Leave empty to serve from the root. |
+| `PUBLIC_HOST` | Set when another site passes requests through to this app (fawlabs.in on Vercel): the address visitors really use. See DEPLOY.md. |
 | `SETUP_CODE` | If set, the first-time setup form needs this code. **Set it on any server reachable from the internet**, otherwise the first visitor becomes the admin. |
 | `COOKIE_SECURE=1` | Mark the sign-in cookie https-only. Set it when served over https. |
 | `TRUST_PROXY=1` | Use the client address sent by a proxy (Cloudflare) for sign-in rate limits. Only set this behind a proxy you trust. |
 | `DB_FILE` | Database path for `npm run backup` (default `data/shop.db`) |
 
+## Landing page
+
+`public/welcome.html` is Tillo's own page for people who have not used it yet: what it does, how it works (with screenshots of the real app),
+how to set up a shop, who can do what, and common questions. It is plain HTML and CSS with no scripts (its headings use the open-licence Plus Jakarta Sans font, shipped in `public/fonts/` with its licence), and it is served at
+`/welcome` (so `fawlabs.in/tillo/welcome`). The sign-in and set-up screens link to it. Its screenshots are in `public/brand/shots/`
+(taken from a demo shop, never a real customer's); retake them when the screens change.
+
 ## Look and feel
 
-Eight themes (Tillo's own deep green is the default) and an optional own brand colour, set per shop under More → Look and feel. All colours come from CSS
+Eight themes (Tillo's own deep green, lime and teal is the default) and an optional own brand colour, set per shop under More → Look and feel. All colours come from CSS
 variables set in `public/theme.js`; adding a theme is one entry there and one line in `billing.mjs`
 (a test fails if the two lists disagree, or if any theme has text that is hard to read).
 The home-screen name and colour follow the shop (`/manifest.webmanifest`).
