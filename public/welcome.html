@@ -46,8 +46,9 @@
   .bar nav a.link { color:var(--ink); text-decoration:none; font-weight:600; font-size:15px; opacity:.82; transition:opacity .15s; }
   .bar nav a.link:hover { opacity:1; color:var(--teal-text); }
   @media (max-width:820px) { .bar nav a.link { display:none; } .bar .wrap { height:62px; } .bar .logo img { height:38px; } }
+  @media (max-width:400px) { .bar .logo img { height:33px; } .btn.small { padding:10px 14px; font-size:14px; } .hero .actions .btn { padding:14px 20px; } }
 
-  .btn { display:inline-flex; align-items:center; justify-content:center; gap:10px; padding:15px 26px; border-radius:16px; font:700 16px/1 var(--display); letter-spacing:-.01em; text-decoration:none; border:1.5px solid transparent; transition:transform .12s, box-shadow .2s, background .2s; }
+  .btn { white-space:nowrap; display:inline-flex; align-items:center; justify-content:center; gap:10px; padding:15px 26px; border-radius:16px; font:700 16px/1 var(--display); letter-spacing:-.01em; text-decoration:none; border:1.5px solid transparent; transition:transform .12s, box-shadow .2s, background .2s; }
   .btn:hover { transform:translateY(-2px); }
   .btn:active { transform:translateY(0); }
   .btn svg { width:18px; height:18px; fill:currentColor; }
@@ -147,22 +148,70 @@
   .roles2 div { flex:1 1 220px; background:rgba(255,255,255,.55); border-radius:18px; padding:16px 18px; font-size:15.5px; color:#1d3b09; }
   .roles2 b { display:block; font:800 17px/1.2 var(--display); color:var(--deep); margin-bottom:4px; }
 
-  /* ---------- how it works ---------- */
+  /* ---------- how it works: an interactive tour (no scripts: radio buttons do the switching) ---------- */
   .tint { background:var(--bg); }
-  .step { display:grid; grid-template-columns:1fr 1fr; gap:clamp(28px, 7vw, 96px); align-items:center; }
-  .step + .step { margin-top:clamp(56px, 9vw, 110px); }
-  .step.flip .shot { order:-1; }
-  .step .no { font:800 clamp(64px, 9vw, 104px)/.9 var(--display); letter-spacing:-.06em; color:transparent; -webkit-text-stroke:2px var(--teal); opacity:.55; margin-bottom:6px; }
-  .step h3 { font-size:clamp(26px, 3.8vw, 38px); letter-spacing:-.03em; }
-  .step p { color:var(--muted); margin-top:14px; font-size:18px; }
-  .step ul { margin:20px 0 0; padding:0; list-style:none; }
-  .step li { padding:12px 0 12px 38px; position:relative; border-top:1px solid var(--line); font-weight:500; }
-  .step li::before { content:''; position:absolute; left:0; top:14px; width:24px; height:24px; border-radius:50%; background:var(--lime-soft); }
-  .step li::after { content:''; position:absolute; left:8px; top:21px; width:9px; height:5px; border-left:2.5px solid var(--green); border-bottom:2.5px solid var(--green); transform:rotate(-45deg); }
-  .shot { position:relative; display:flex; justify-content:center; }
-  .shot::before { content:''; position:absolute; width:min(380px, 90%); aspect-ratio:1; border-radius:50%; top:50%; left:50%; transform:translate(-50%,-50%); background:radial-gradient(circle, var(--teal-soft), transparent 68%); }
-  .shot .phone { position:relative; width:min(300px, 76vw); }
-  @media (max-width:860px) { .step { grid-template-columns:1fr; } .step.flip .shot { order:0; } }
+  .vh { position:absolute; opacity:0; width:1px; height:1px; overflow:hidden; pointer-events:none; }
+  .tour { position:relative; display:grid; grid-template-columns:1.05fr .95fr; gap:clamp(28px, 6vw, 80px); align-items:start; }
+  .steps { position:relative; display:grid; gap:10px; }
+  .steps::before { content:''; position:absolute; left:34px; top:44px; bottom:44px; width:2px; background:linear-gradient(var(--teal), var(--lime)); opacity:.35; }
+  .st { position:relative; display:grid; grid-template-columns:46px 1fr; gap:18px; align-items:start; padding:18px 20px; border-radius:24px; border:1px solid transparent; cursor:pointer; transition:background .25s, box-shadow .25s, border-color .25s; }
+  .st:hover { background:rgba(255,255,255,.7); }
+  .st .n { position:relative; z-index:1; width:46px; height:46px; border-radius:15px; display:grid; place-items:center; background:#fff; border:2px solid var(--line); color:var(--muted); font:800 19px/1 var(--display); transition:background .25s, border-color .25s, color .25s, box-shadow .25s; }
+  .st b { display:block; font:800 clamp(19px, 2.4vw, 23px)/1.2 var(--display); letter-spacing:-.025em; padding-top:2px; }
+  .st .sum { display:block; color:var(--muted); font-size:16px; margin-top:3px; }
+  .st .more { display:grid; grid-template-rows:0fr; transition:grid-template-rows .4s ease; }
+  .st .in { overflow:hidden; visibility:hidden; transition:visibility .4s; }
+  .st .p { display:block; color:var(--ink); font-size:17px; line-height:1.6; margin-top:14px; }
+  .st .pt { display:block; position:relative; padding:10px 0 10px 34px; border-top:1px solid var(--line); font-weight:500; font-size:16px; line-height:1.45; }
+  .st .pt:first-of-type { margin-top:14px; }
+  .st .pt::before { content:''; position:absolute; left:0; top:11px; width:22px; height:22px; border-radius:50%; background:var(--lime-soft); }
+  .st .pt::after { content:''; position:absolute; left:7px; top:18px; width:9px; height:5px; border-left:2.5px solid var(--green); border-bottom:2.5px solid var(--green); transform:rotate(-45deg); }
+  /* the chosen step */
+  #t1:checked ~ .steps label[for="t1"], #t2:checked ~ .steps label[for="t2"], #t3:checked ~ .steps label[for="t3"], #t4:checked ~ .steps label[for="t4"], #t5:checked ~ .steps label[for="t5"] { background:#fff; border-color:var(--line); box-shadow:0 26px 44px -30px rgba(0,30,28,.5); }
+  #t1:checked ~ .steps label[for="t1"] .n, #t2:checked ~ .steps label[for="t2"] .n, #t3:checked ~ .steps label[for="t3"] .n, #t4:checked ~ .steps label[for="t4"] .n, #t5:checked ~ .steps label[for="t5"] .n { background:var(--lime); border-color:var(--deep); color:var(--deep); box-shadow:0 0 0 6px var(--lime-soft); }
+  #t1:checked ~ .steps label[for="t1"] .more, #t2:checked ~ .steps label[for="t2"] .more, #t3:checked ~ .steps label[for="t3"] .more, #t4:checked ~ .steps label[for="t4"] .more, #t5:checked ~ .steps label[for="t5"] .more { grid-template-rows:1fr; }
+  #t1:checked ~ .steps label[for="t1"] .in, #t2:checked ~ .steps label[for="t2"] .in, #t3:checked ~ .steps label[for="t3"] .in, #t4:checked ~ .steps label[for="t4"] .in, #t5:checked ~ .steps label[for="t5"] .in { visibility:visible; }
+  #t1:focus-visible ~ .steps label[for="t1"], #t2:focus-visible ~ .steps label[for="t2"], #t3:focus-visible ~ .steps label[for="t3"], #t4:focus-visible ~ .steps label[for="t4"], #t5:focus-visible ~ .steps label[for="t5"] { outline:3px solid var(--lime); outline-offset:3px; }
+  /* the phone */
+  .screens { position:sticky; top:104px; width:min(310px, 78vw); aspect-ratio:310/668; margin:0 auto; }
+  .screens::before { content:''; position:absolute; left:50%; top:50%; width:150%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; background:radial-gradient(circle, var(--teal-soft), transparent 66%); }
+  .scr { position:absolute; inset:0; opacity:0; visibility:hidden; transform:translateY(16px) scale(.97); transition:opacity .4s ease, transform .4s ease, visibility .4s; }
+  .scr .face { height:100%; border-radius:28px; overflow:hidden; background:#fff; }
+  .scr .face > img { width:100%; height:100%; object-fit:cover; object-position:top; border-radius:0; }
+  #t1:checked ~ .screens .s1, #t2:checked ~ .screens .s2, #t3:checked ~ .screens .s3, #t4:checked ~ .screens .s4, #t5:checked ~ .screens .s5 { opacity:1; visibility:visible; transform:none; }
+  @media (max-width:900px) { .tour { grid-template-columns:1fr; } .screens { position:relative; top:auto; order:-1; width:min(250px, 70vw); margin-bottom:6px; } .steps::before { left:42px; } .st { padding:16px; gap:14px; grid-template-columns:42px 1fr; } .st .n { width:42px; height:42px; font-size:17px; } }
+
+  /* ---------- an invoice and a label sheet drawn as real text, so they stay sharp at any size ---------- */
+  .inv { background:#fff; color:#241a20; font:500 12px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; border-top:5px solid var(--lime); padding:1.3em 1.2em 1.1em; text-align:left; }
+  .inv.sm { font-size:9.6px; padding:1.2em .9em 1em; } .inv.lg { font-size:12.6px; }
+  .inv.sm table { table-layout:fixed; } .inv.sm th:nth-child(1) { width:30%; } .inv.sm th:nth-child(2) { width:17%; } .inv.sm th:nth-child(3) { width:9%; } .inv.sm th:nth-child(4), .inv.sm th:nth-child(5) { width:14%; } .inv.sm th:nth-child(6) { width:16%; }
+  .inv.sm td, .inv.sm th { padding-left:.15em; padding-right:.15em; }
+  .inv .top { display:flex; justify-content:space-between; gap:1em; padding-bottom:.8em; border-bottom:2px solid var(--green); }
+  .inv h4 { margin:0; font:700 1.65em/1.15 -apple-system, system-ui, "Segoe UI", sans-serif; letter-spacing:-.01em; }
+  .inv em { display:block; color:#6f6169; } .inv .top span { display:block; color:#6f6169; }
+  .inv .r { text-align:right; white-space:nowrap; } .inv .r strong { display:block; font-weight:800; } .inv .r span { color:#241a20; } .inv .r small { color:#6f6169; display:block; font-size:1em; }
+  .inv .to { margin:1em 0 .5em; }
+  .inv table { width:100%; border-collapse:collapse; background:none; border:0; border-radius:0; }
+  .inv th { padding:.5em .25em; font-size:.92em; color:#6f6169; font-weight:700; text-align:right; letter-spacing:0; text-transform:none; background:none; border:0; }
+  .inv td { padding:.55em .25em; border:0; border-bottom:1px solid #eee; text-align:right; vertical-align:top; font-size:1em; }
+  .inv th:first-child, .inv td:first-child { text-align:left; } .inv td small { display:block; color:#6f6169; font-size:.92em; }
+  .inv .sum { margin:.9em 0 0 auto; width:62%; } .inv .sum div { display:flex; justify-content:space-between; padding:.25em 0; }
+  .inv .sum .g { font-weight:800; font-size:1.25em; border-top:2px solid #241a20; margin-top:.3em; padding-top:.4em; }
+  .inv .note { margin-top:1em; color:#6f6169; }
+  .scr .face.paper { background:#f2f0f1; }
+  .lab-bar { background:#e6ecea; padding:12px 10px 11px; display:grid; gap:7px; font:500 8.5px/1.3 -apple-system, system-ui, sans-serif; color:#222; }
+  .lab-bar .pb { justify-self:start; border:1px solid #888; background:#efefef; border-radius:3px; padding:4px 11px; font-size:10px; }
+  .lab-bar .rw { display:flex; flex-wrap:wrap; gap:5px 9px; align-items:center; } .lab-bar i { font-style:normal; border:1px solid #888; background:#fff; padding:2px 10px; border-radius:3px; }
+  .lab-grid { display:grid; grid-template-columns:1fr 1fr; gap:7px; padding:9px; background:#fff; }
+  .lb { border:1px dashed #b9b9b9; padding:6px 4px 5px; text-align:center; color:#111; font:500 7px/1.25 -apple-system, system-ui, sans-serif; display:flex; flex-direction:column; align-items:center; justify-content:space-between; aspect-ratio:5/3.15; }
+  .lb small { font-size:5.6px; letter-spacing:.1em; text-transform:uppercase; } .lb b { font-size:8px; } .lb svg { width:76%; height:21px; fill:#000; } .lb em { font:500 5.8px/1 ui-monospace, Menlo, monospace; font-style:normal; } .lb strong { font-size:9.5px; }
+  /* the drawn screens measure themselves against the phone's own width (cqw), so they fit whether the phone is 250px or 310px wide */
+  .scr .face { container-type:inline-size; }
+  .inv.sm { font-size:3.27cqw; }
+  .lab-bar { font-size:2.9cqw; padding:4cqw 3.4cqw 3.7cqw; gap:2.4cqw; } .lab-bar .pb { font-size:3.4cqw; padding:1.4cqw 3.8cqw; } .lab-bar i { padding:.7cqw 3.4cqw; }
+  .lab-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:2.4cqw; padding:3cqw; }
+  .lb { padding:2cqw 1.4cqw 1.7cqw; font-size:2.4cqw; min-width:0; }
+  .lb small { font-size:1.9cqw; } .lb b { font-size:2.7cqw; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .lb svg { height:7cqw; } .lb em { font-size:2cqw; } .lb strong { font-size:3.2cqw; }
 
   /* ---------- set up (dark) ---------- */
   .dark { color:#fff; background:radial-gradient(800px 480px at 100% 0, rgba(4,169,159,.35), transparent 65%), radial-gradient(700px 420px at 0 100%, rgba(160,205,15,.16), transparent 65%), linear-gradient(160deg, var(--deep), var(--green)); }
@@ -233,6 +282,8 @@
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <symbol id="barcode" viewBox="0 0 200 60" preserveAspectRatio="none"><rect x="0" y="0" width="2" height="60"/><rect x="3" y="0" width="2" height="60"/><rect x="7" y="0" width="1" height="60"/><rect x="9" y="0" width="3" height="60"/><rect x="13" y="0" width="2" height="60"/><rect x="17" y="0" width="1" height="60"/><rect x="20" y="0" width="1" height="60"/><rect x="22" y="0" width="1" height="60"/><rect x="24" y="0" width="2" height="60"/><rect x="27" y="0" width="1" height="60"/><rect x="29" y="0" width="3" height="60"/><rect x="33" y="0" width="1" height="60"/><rect x="36" y="0" width="1" height="60"/><rect x="38" y="0" width="3" height="60"/><rect x="42" y="0" width="3" height="60"/><rect x="47" y="0" width="2" height="60"/><rect x="50" y="0" width="1" height="60"/><rect x="52" y="0" width="3" height="60"/><rect x="56" y="0" width="2" height="60"/><rect x="59" y="0" width="1" height="60"/><rect x="62" y="0" width="1" height="60"/><rect x="65" y="0" width="2" height="60"/><rect x="69" y="0" width="1" height="60"/><rect x="71" y="0" width="3" height="60"/><rect x="76" y="0" width="1" height="60"/><rect x="78" y="0" width="1" height="60"/><rect x="81" y="0" width="1" height="60"/><rect x="84" y="0" width="1" height="60"/><rect x="87" y="0" width="1" height="60"/><rect x="89" y="0" width="3" height="60"/><rect x="93" y="0" width="2" height="60"/><rect x="96" y="0" width="3" height="60"/><rect x="100" y="0" width="2" height="60"/><rect x="103" y="0" width="1" height="60"/><rect x="105" y="0" width="1" height="60"/><rect x="107" y="0" width="3" height="60"/><rect x="111" y="0" width="3" height="60"/><rect x="115" y="0" width="2" height="60"/><rect x="119" y="0" width="2" height="60"/><rect x="122" y="0" width="3" height="60"/><rect x="126" y="0" width="1" height="60"/><rect x="129" y="0" width="2" height="60"/><rect x="132" y="0" width="2" height="60"/><rect x="135" y="0" width="2" height="60"/><rect x="138" y="0" width="1" height="60"/><rect x="141" y="0" width="1" height="60"/><rect x="144" y="0" width="3" height="60"/><rect x="148" y="0" width="2" height="60"/><rect x="152" y="0" width="2" height="60"/><rect x="156" y="0" width="2" height="60"/><rect x="160" y="0" width="2" height="60"/><rect x="163" y="0" width="1" height="60"/><rect x="165" y="0" width="2" height="60"/><rect x="169" y="0" width="1" height="60"/><rect x="171" y="0" width="2" height="60"/><rect x="175" y="0" width="3" height="60"/><rect x="180" y="0" width="2" height="60"/><rect x="183" y="0" width="2" height="60"/><rect x="187" y="0" width="2" height="60"/><rect x="190" y="0" width="2" height="60"/><rect x="193" y="0" width="1" height="60"/></symbol>
+  <symbol id="barcode2" viewBox="0 0 200 60" preserveAspectRatio="none"><rect x="0" y="0" width="2" height="60"/><rect x="4" y="0" width="2" height="60"/><rect x="7" y="0" width="3" height="60"/><rect x="12" y="0" width="1" height="60"/><rect x="14" y="0" width="3" height="60"/><rect x="18" y="0" width="3" height="60"/><rect x="22" y="0" width="1" height="60"/><rect x="24" y="0" width="2" height="60"/><rect x="27" y="0" width="1" height="60"/><rect x="30" y="0" width="1" height="60"/><rect x="33" y="0" width="2" height="60"/><rect x="36" y="0" width="3" height="60"/><rect x="41" y="0" width="1" height="60"/><rect x="44" y="0" width="1" height="60"/><rect x="47" y="0" width="1" height="60"/><rect x="49" y="0" width="1" height="60"/><rect x="51" y="0" width="1" height="60"/><rect x="54" y="0" width="1" height="60"/><rect x="56" y="0" width="2" height="60"/><rect x="59" y="0" width="3" height="60"/><rect x="63" y="0" width="3" height="60"/><rect x="67" y="0" width="2" height="60"/><rect x="70" y="0" width="1" height="60"/><rect x="73" y="0" width="1" height="60"/><rect x="75" y="0" width="2" height="60"/><rect x="78" y="0" width="3" height="60"/><rect x="82" y="0" width="2" height="60"/><rect x="85" y="0" width="1" height="60"/><rect x="88" y="0" width="2" height="60"/><rect x="91" y="0" width="1" height="60"/><rect x="94" y="0" width="1" height="60"/><rect x="96" y="0" width="1" height="60"/><rect x="98" y="0" width="2" height="60"/><rect x="101" y="0" width="1" height="60"/><rect x="104" y="0" width="1" height="60"/><rect x="106" y="0" width="1" height="60"/><rect x="108" y="0" width="2" height="60"/><rect x="111" y="0" width="2" height="60"/><rect x="114" y="0" width="1" height="60"/><rect x="117" y="0" width="1" height="60"/><rect x="120" y="0" width="2" height="60"/><rect x="123" y="0" width="1" height="60"/><rect x="125" y="0" width="2" height="60"/><rect x="128" y="0" width="2" height="60"/><rect x="131" y="0" width="1" height="60"/><rect x="133" y="0" width="1" height="60"/><rect x="135" y="0" width="1" height="60"/><rect x="137" y="0" width="2" height="60"/><rect x="140" y="0" width="3" height="60"/><rect x="144" y="0" width="2" height="60"/><rect x="148" y="0" width="1" height="60"/><rect x="151" y="0" width="1" height="60"/><rect x="153" y="0" width="2" height="60"/><rect x="156" y="0" width="2" height="60"/><rect x="159" y="0" width="1" height="60"/><rect x="161" y="0" width="2" height="60"/><rect x="165" y="0" width="2" height="60"/><rect x="168" y="0" width="1" height="60"/><rect x="170" y="0" width="2" height="60"/><rect x="174" y="0" width="3" height="60"/><rect x="178" y="0" width="1" height="60"/><rect x="180" y="0" width="1" height="60"/><rect x="182" y="0" width="2" height="60"/><rect x="185" y="0" width="3" height="60"/><rect x="189" y="0" width="2" height="60"/><rect x="192" y="0" width="1" height="60"/><rect x="194" y="0" width="1" height="60"/></symbol>
+  <symbol id="barcode3" viewBox="0 0 200 60" preserveAspectRatio="none"><rect x="0" y="0" width="2" height="60"/><rect x="3" y="0" width="1" height="60"/><rect x="6" y="0" width="2" height="60"/><rect x="9" y="0" width="2" height="60"/><rect x="13" y="0" width="2" height="60"/><rect x="16" y="0" width="1" height="60"/><rect x="18" y="0" width="2" height="60"/><rect x="21" y="0" width="1" height="60"/><rect x="24" y="0" width="2" height="60"/><rect x="27" y="0" width="1" height="60"/><rect x="29" y="0" width="2" height="60"/><rect x="32" y="0" width="1" height="60"/><rect x="35" y="0" width="2" height="60"/><rect x="38" y="0" width="1" height="60"/><rect x="40" y="0" width="1" height="60"/><rect x="43" y="0" width="2" height="60"/><rect x="47" y="0" width="1" height="60"/><rect x="50" y="0" width="1" height="60"/><rect x="53" y="0" width="2" height="60"/><rect x="57" y="0" width="2" height="60"/><rect x="61" y="0" width="2" height="60"/><rect x="65" y="0" width="2" height="60"/><rect x="69" y="0" width="1" height="60"/><rect x="71" y="0" width="1" height="60"/><rect x="74" y="0" width="2" height="60"/><rect x="78" y="0" width="2" height="60"/><rect x="82" y="0" width="1" height="60"/><rect x="84" y="0" width="1" height="60"/><rect x="87" y="0" width="2" height="60"/><rect x="91" y="0" width="3" height="60"/><rect x="95" y="0" width="3" height="60"/><rect x="99" y="0" width="1" height="60"/><rect x="101" y="0" width="2" height="60"/><rect x="104" y="0" width="3" height="60"/><rect x="108" y="0" width="3" height="60"/><rect x="112" y="0" width="3" height="60"/><rect x="116" y="0" width="1" height="60"/><rect x="118" y="0" width="2" height="60"/><rect x="122" y="0" width="2" height="60"/><rect x="125" y="0" width="3" height="60"/><rect x="129" y="0" width="2" height="60"/><rect x="132" y="0" width="1" height="60"/><rect x="135" y="0" width="1" height="60"/><rect x="138" y="0" width="2" height="60"/><rect x="141" y="0" width="2" height="60"/><rect x="145" y="0" width="1" height="60"/><rect x="148" y="0" width="3" height="60"/><rect x="152" y="0" width="2" height="60"/><rect x="155" y="0" width="2" height="60"/><rect x="158" y="0" width="1" height="60"/><rect x="161" y="0" width="2" height="60"/><rect x="164" y="0" width="1" height="60"/><rect x="166" y="0" width="1" height="60"/><rect x="169" y="0" width="1" height="60"/><rect x="171" y="0" width="1" height="60"/><rect x="174" y="0" width="2" height="60"/><rect x="178" y="0" width="1" height="60"/><rect x="180" y="0" width="1" height="60"/><rect x="182" y="0" width="2" height="60"/><rect x="185" y="0" width="1" height="60"/><rect x="187" y="0" width="2" height="60"/><rect x="190" y="0" width="3" height="60"/><rect x="194" y="0" width="2" height="60"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 015.5 4H8M16 4h2.5A1.5 1.5 0 0120 5.5V8M20 16v2.5a1.5 1.5 0 01-1.5 1.5H16M8 20H5.5A1.5 1.5 0 014 18.5V16"/><path d="M8 9v6M11 9v6M14 9v6M17 9v6"/></symbol>
   <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7.5L12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5l9 4.5 9-4.5M12 12v9"/></symbol>
@@ -278,8 +329,8 @@
       </ul>
     </div>
     <div class="stage" aria-hidden="true">
-      <figure class="phone p-back"><img src="brand/shots/bill.jpg" alt="" width="600" height="1299"></figure>
-      <figure class="phone p-front"><img src="brand/shots/home.jpg" alt="" width="600" height="1299"></figure>
+      <figure class="phone p-back"><img src="brand/shots/bill.jpg" alt="" width="750" height="1624"></figure>
+      <figure class="phone p-front"><img src="brand/shots/home.jpg" alt="" width="750" height="1624"></figure>
       <div class="float f-scan">
         <div class="code"><svg preserveAspectRatio="none"><use href="#barcode"/></svg></div>
         <div><b>Cotton kurti</b><span>M · Blue · ₹1,050</span></div>
@@ -323,7 +374,16 @@
         <div class="ico"><svg aria-hidden="true"><use href="#i-receipt"/></svg></div>
         <h3>GST invoices, ready for WhatsApp</h3>
         <p>Prices include GST. Tillo splits it into CGST and SGST, or IGST, numbers your invoices in order for each April to March year, and shares them in one tap.</p>
-        <div class="crop" aria-hidden="true"><img src="brand/shots/invoice.jpg" alt="" width="600" height="880" loading="lazy"></div>
+        <div class="crop" role="img" aria-label="A tax invoice with CGST and SGST for two items, paid by cash"><div class="inv lg">
+            <div class="top"><div><h4>Demo Boutique</h4><em>Sarees, kurtis and custom stitching</em><span>12 Main Road, Hyderabad</span><span>Phone 98480 00000</span></div><div class="r"><strong>TAX INVOICE</strong><span>DB/26-27/00003</span><small>2026-12-14</small></div></div>
+            <p class="to">Billed to: <b>Lakshmi Devi</b> · 9848022222</p>
+            <table><thead><tr><th>Item</th><th>Taxable</th><th>GST</th><th>CGST</th><th>SGST</th><th>Amount</th></tr></thead><tbody>
+              <tr><td>Cotton kurti<small>L · Blue · HSN 6104</small><small>1 × ₹1,050.00</small></td><td>₹1,000.00</td><td>5%</td><td>₹25.00</td><td>₹25.00</td><td>₹1,050.00</td></tr>
+              <tr><td>Silk dupatta<small>Pink · HSN 6214</small><small>1 × ₹650.00</small></td><td>₹619.05</td><td>5%</td><td>₹15.47</td><td>₹15.48</td><td>₹650.00</td></tr>
+            </tbody></table>
+            <div class="sum"><div><span>Item total</span><span>₹1,700.00</span></div><div class="g"><span>Total</span><span>₹1,700.00</span></div><div><span>Paid by cash</span><span>₹1,700.00</span></div></div>
+            <p class="note">Prices include GST. Tax inside the total: CGST ₹40.47 + SGST ₹40.48.</p>
+          </div></div>
       </article>
 
       <article class="b s2">
@@ -390,56 +450,37 @@
     <div class="head">
       <span class="eyebrow">How it works</span>
       <h2>From a new item to a paid invoice, on one phone.</h2>
+      <p class="lede">Pick a step to see it on the phone.</p>
     </div>
-
-    <div class="step">
-      <div>
-        <div class="no" aria-hidden="true">01</div>
-        <h3>Add your products and print the labels</h3>
-        <p>Enter an item once, with its sizes and colours or as a unique piece. Tillo makes a barcode for each one.</p>
-        <ul><li>Print on any printer; set the label size to fit your stickers</li><li>Your shop name and the price are on every label</li><li>No manufacturer barcodes needed</li></ul>
+    <div class="tour">
+      <input class="vh" type="radio" name="tour" id="t1" checked aria-label="Step 1: Add products and print labels">
+      <input class="vh" type="radio" name="tour" id="t2" aria-label="Step 2: Scan and bill">
+      <input class="vh" type="radio" name="tour" id="t3" aria-label="Step 3: Send the invoice on WhatsApp">
+      <input class="vh" type="radio" name="tour" id="t4" aria-label="Step 4: Run the stitching counter">
+      <input class="vh" type="radio" name="tour" id="t5" aria-label="Step 5: See how the day is going">
+      <div class="steps">
+        <label class="st" for="t1"><span class="n">1</span><span><b>Add products and print labels</b><span class="sum">Enter an item once. Tillo makes the barcode.</span><span class="more"><span class="in"><span class="p">Enter an item once, with its sizes and colours or as a unique piece. Tillo makes a barcode for each one.</span><span class="pt">Print on any printer; set the label size to fit your stickers</span><span class="pt">Your shop name and the price are on every label</span><span class="pt">No manufacturer barcodes needed</span></span></span></span></label>
+        <label class="st" for="t2"><span class="n">2</span><span><b>Scan and bill</b><span class="sum">Scan, take payment, done.</span><span class="more"><span class="in"><span class="p">Scan each item, change a quantity, add a discount and take payment in cash, UPI or card, split however the customer pays.</span><span class="pt">Add a mobile number to keep the customer's history</span><span class="pt">Part payment is fine: the balance stays on their account</span><span class="pt">A double tap never makes two bills</span></span></span></span></label>
+        <label class="st" for="t3"><span class="n">3</span><span><b>Send the invoice on WhatsApp</b><span class="sum">A clean GST invoice in your shop's name.</span><span class="more"><span class="in"><span class="p">The customer gets a clean tax invoice with GST split out, in your shop's name and colour. You can also print it.</span><span class="pt">Numbered in order, like DB/26-27/00003</span><span class="pt">Bills are never edited, only cancelled, so the numbers stay honest</span></span></span></span></label>
+        <label class="st" for="t4"><span class="n">4</span><span><b>Run the stitching counter</b><span class="sum">Due dates, advances and stages.</span><span class="more"><span class="in"><span class="p">Every order has a due date, an advance and a stage. See what is late, what is ready, and what is still owed.</span><span class="pt">Job sheet for the tailor, with no prices on it</span><span class="pt">Last measurements are remembered for repeat customers</span></span></span></span></label>
+        <label class="st" for="t5"><span class="n">5</span><span><b>See how the day is going</b><span class="sum">Sales, money in and what needs attention.</span><span class="more"><span class="in"><span class="p">The owner opens on Home: sales so far, money in by cash and UPI, the last seven days, and a short list of things that need attention.</span><span class="pt">Late orders, items out of stock, customers who owe</span><span class="pt">Sales by person, so you know who sold what</span></span></span></span></label>
       </div>
-      <div class="shot"><figure class="phone"><img src="brand/shots/labels.jpg" alt="A sheet of barcode labels with the shop name, item, barcode and price" width="600" height="880" loading="lazy"></figure></div>
-    </div>
-
-    <div class="step flip">
-      <div>
-        <div class="no" aria-hidden="true">02</div>
-        <h3>Scan and bill</h3>
-        <p>Scan each item, change a quantity, add a discount and take payment in cash, UPI or card, split however the customer pays.</p>
-        <ul><li>Add a mobile number to keep the customer's history</li><li>Part payment is fine: the balance stays on their account</li><li>A double tap never makes two bills</li></ul>
+      <div class="screens">
+        <figure class="phone scr s1" role="img" aria-label="A sheet of barcode labels, each with the shop name, item, barcode and price"><div class="face"><div class="lab-bar"><span class="pb">Print</span><span class="rw">Label width <i>50</i> mm &nbsp;height <i>30</i> mm</span><span class="rw">Shop name on label <i>Demo Boutique</i></span></div><div class="lab-grid"><div class="lb"><small>Demo Boutique</small><b>Cotton kurti</b><span>M · Blue</span><svg preserveAspectRatio="none"><use href="#barcode"/></svg><em>10000001</em><strong>₹1,050</strong></div><div class="lb"><small>Demo Boutique</small><b>Cotton kurti</b><span>L · Blue</span><svg preserveAspectRatio="none"><use href="#barcode2"/></svg><em>10000002</em><strong>₹1,050</strong></div><div class="lb"><small>Demo Boutique</small><b>Readymade blouse</b><span>36 · Maroon</span><svg preserveAspectRatio="none"><use href="#barcode3"/></svg><em>10000004</em><strong>₹899</strong></div><div class="lb"><small>Demo Boutique</small><b>Silk dupatta</b><span>Pink</span><svg preserveAspectRatio="none"><use href="#barcode"/></svg><em>10000005</em><strong>₹650</strong></div><div class="lb"><small>Demo Boutique</small><b>Palazzo set</b><span>M · Yellow</span><svg preserveAspectRatio="none"><use href="#barcode2"/></svg><em>10000006</em><strong>₹1,450</strong></div><div class="lb"><small>Demo Boutique</small><b>Chanderi saree</b><span>Green</span><svg preserveAspectRatio="none"><use href="#barcode3"/></svg><em>10000003</em><strong>₹4,200</strong></div><div class="lb"><small>Demo Boutique</small><b>Cotton kurti</b><span>S · Blue</span><svg preserveAspectRatio="none"><use href="#barcode"/></svg><em>10000007</em><strong>₹1,050</strong></div><div class="lb"><small>Demo Boutique</small><b>Readymade blouse</b><span>38 · Maroon</span><svg preserveAspectRatio="none"><use href="#barcode2"/></svg><em>10000008</em><strong>₹899</strong></div><div class="lb"><small>Demo Boutique</small><b>Silk dupatta</b><span>Blue</span><svg preserveAspectRatio="none"><use href="#barcode3"/></svg><em>10000009</em><strong>₹650</strong></div><div class="lb"><small>Demo Boutique</small><b>Palazzo set</b><span>L · Yellow</span><svg preserveAspectRatio="none"><use href="#barcode"/></svg><em>10000010</em><strong>₹1,450</strong></div></div></div></figure>
+        <figure class="phone scr s2"><div class="face"><img src="brand/shots/bill.jpg" alt="The billing screen with three scanned items and a Save bill button" width="750" height="1624" loading="lazy"></div></figure>
+        <figure class="phone scr s3" role="img" aria-label="A tax invoice with CGST and SGST for two items, paid by cash"><div class="face paper"><div class="inv sm">
+            <div class="top"><div><h4>Demo Boutique</h4><em>Sarees, kurtis and custom stitching</em><span>12 Main Road, Hyderabad</span><span>Phone 98480 00000</span></div><div class="r"><strong>TAX INVOICE</strong><span>DB/26-27/00003</span><small>2026-12-14</small></div></div>
+            <p class="to">Billed to: <b>Lakshmi Devi</b> · 9848022222</p>
+            <table><thead><tr><th>Item</th><th>Taxable</th><th>GST</th><th>CGST</th><th>SGST</th><th>Amount</th></tr></thead><tbody>
+              <tr><td>Cotton kurti<small>L · Blue · HSN 6104</small><small>1 × ₹1,050.00</small></td><td>₹1,000.00</td><td>5%</td><td>₹25.00</td><td>₹25.00</td><td>₹1,050.00</td></tr>
+              <tr><td>Silk dupatta<small>Pink · HSN 6214</small><small>1 × ₹650.00</small></td><td>₹619.05</td><td>5%</td><td>₹15.47</td><td>₹15.48</td><td>₹650.00</td></tr>
+            </tbody></table>
+            <div class="sum"><div><span>Item total</span><span>₹1,700.00</span></div><div class="g"><span>Total</span><span>₹1,700.00</span></div><div><span>Paid by cash</span><span>₹1,700.00</span></div></div>
+            <p class="note">Prices include GST. Tax inside the total: CGST ₹40.47 + SGST ₹40.48.</p>
+          </div></div></figure>
+        <figure class="phone scr s4"><div class="face"><img src="brand/shots/orders.jpg" alt="The orders screen showing a ready order and one being stitched" width="750" height="1624" loading="lazy"></div></figure>
+        <figure class="phone scr s5"><div class="face"><img src="brand/shots/home.jpg" alt="The owner's Home screen with today's sales, money in and a seven day chart" width="750" height="1624" loading="lazy"></div></figure>
       </div>
-      <div class="shot"><figure class="phone"><img src="brand/shots/bill.jpg" alt="The billing screen with three scanned items and a Save bill button" width="600" height="1299" loading="lazy"></figure></div>
-    </div>
-
-    <div class="step">
-      <div>
-        <div class="no" aria-hidden="true">03</div>
-        <h3>Send the invoice on WhatsApp</h3>
-        <p>The customer gets a clean tax invoice with GST split out, in your shop's name and colour. You can also print it.</p>
-        <ul><li>Numbered in order, like DB/26-27/00003</li><li>Bills are never edited, only cancelled, so the numbers stay honest</li></ul>
-      </div>
-      <div class="shot"><figure class="phone"><img src="brand/shots/invoice.jpg" alt="A tax invoice with CGST and SGST for two items" width="600" height="880" loading="lazy"></figure></div>
-    </div>
-
-    <div class="step flip">
-      <div>
-        <div class="no" aria-hidden="true">04</div>
-        <h3>Run the stitching counter</h3>
-        <p>Every order has a due date, an advance and a stage. See what is late, what is ready, and what is still owed.</p>
-        <ul><li>Job sheet for the tailor, with no prices on it</li><li>Last measurements are remembered for repeat customers</li></ul>
-      </div>
-      <div class="shot"><figure class="phone"><img src="brand/shots/orders.jpg" alt="The orders screen showing a ready order and one being stitched" width="600" height="1299" loading="lazy"></figure></div>
-    </div>
-
-    <div class="step">
-      <div>
-        <div class="no" aria-hidden="true">05</div>
-        <h3>See how the day is going</h3>
-        <p>The owner opens on Home: sales so far, money in by cash and UPI, the last seven days, and a short list of things that need attention.</p>
-        <ul><li>Late orders, items out of stock, customers who owe</li><li>Sales by person, so you know who sold what</li></ul>
-      </div>
-      <div class="shot"><figure class="phone"><img src="brand/shots/home.jpg" alt="The owner's Home screen with today's sales, money in and a seven day chart" width="600" height="1299" loading="lazy"></figure></div>
     </div>
   </div>
 </section>
@@ -528,7 +569,7 @@
           <a class="btn outline" href="https://fawlabs.in" target="_blank" rel="noopener">Talk to us</a>
         </div>
       </div>
-      <figure class="phone peek" aria-hidden="true"><img src="brand/shots/home.jpg" alt="" width="600" height="1299" loading="lazy"></figure>
+      <figure class="phone peek" aria-hidden="true"><img src="brand/shots/home.jpg" alt="" width="750" height="1624" loading="lazy"></figure>
     </div>
   </div>
 </section>
