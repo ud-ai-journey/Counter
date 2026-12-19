@@ -33,7 +33,7 @@ test('bad input is refused and nothing is half-saved', () => {
   const api = fresh();
   assert.throws(() => api.createProduct({ name: '', variants: [{ price: 1 }] }), /name/);
   assert.throws(() => api.createProduct({ name: 'X', variants: [{ price: 100 }, { price: -5 }] }), /Price/);
-  assert.equal(api.listItems().length, 0);
+  assert.equal(api.listItems().items.length, 0);
 });
 
 test('unknown barcode is an error, not a guess', () => {

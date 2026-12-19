@@ -1,4 +1,4 @@
-import { tx, nextBarcode, dumpAll } from './dbcore.mjs';
+import { tx, nextBarcode, dumpAll, dumpTableNames, dumpPart } from './dbcore.mjs';
 import { toPaise } from './money.mjs';
 import * as billing from './billing.mjs';
 import * as buying from './purchasing.mjs';
@@ -7,6 +7,7 @@ import * as returns from './returns.mjs';
 import * as reports from './reports.mjs';
 import * as logo from './logo.mjs';
 import * as catalog from './catalog.mjs';
+import * as stock from './stock.mjs';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
@@ -21,6 +22,9 @@ const itemSelect = `select i.id, i.kind, i.size, i.colour, i.price_paise, i.pric
   p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate
   from items i join products p on p.id = i.product_id`;
 
+export const LABEL_MAX = 1000;
+export const BACKUP_ONE_FILE_MAX = 20000;   // items + bill lines; above this the one-file download is refused and the app uses slices
+
 export function createApi(db) {
   const num = (v, what) => {
     const n = Number(v);
@@ -34,11 +38,8 @@ export function createApi(db) {
   };
 
   return {
-    listItems(q = '') {
-      const like = `%${q.trim()}%`;
-      return db.prepare(`${itemSelect} where i.active = 1 and (p.name like ? or p.category like ? or i.colour like ? or i.size like ? or i.barcode like ?) order by p.name, i.size, i.colour limit 300`)
-        .all(like, like, like, like, like);
-    },
+    // One page of items (never everything). `opts`: q, category, status, limit, offset. Returns { items, next }.
+    listItems(opts = {}) { return stock.listItems(db, typeof opts === 'string' ? { q: opts } : opts); },
 
     lookup(code) {
       const row = db.prepare(`${itemSelect} where i.barcode = ?`).get(String(code).trim());
@@ -52,6 +53,7 @@ export function createApi(db) {
       if (variants.length > 100) throw new Bad('That is too many sizes and colours at once (most is 100). Add the rest as a second step.');
       const seen = new Set(db.prepare('select size, colour from items where product_id = ? and active = 1').all(pid).map((r) => `${r.size.toLowerCase()}|${r.colour.toLowerCase()}`));
       const takenSku = new Set(), made = [];
+      const prod = db.prepare('select name, category, style_code from products where id = ?').get(pid);
       for (const v of variants) {
         const size = String(v.size ?? '').replace(/\s+/g, ' ').trim(), colour = String(v.colour ?? '').replace(/\s+/g, ' ').trim();
         if (/[,;]/.test(size) || /[,;]/.test(colour)) throw new Bad('Put one size (and one colour) in each row. Type sizes like S, M, L in the sizes box and each one gets its own row, barcode and price.');
@@ -70,8 +72,8 @@ export function createApi(db) {
         } else sku = catalog.uniqueSku(db, catalog.skuBase(style, size, colour), takenSku);
         takenSku.add(sku);
         const barcode = nextBarcode(db);
-        const id = Number(db.prepare('insert into items (product_id, kind, size, colour, price_paise, qty, barcode, sku) values (?,?,?,?,?,?,?,?)')
-          .run(pid, kind, size, colour, price, qty, barcode, sku).lastInsertRowid);
+        const id = Number(db.prepare('insert into items (product_id, kind, size, colour, price_paise, qty, barcode, sku, search) values (?,?,?,?,?,?,?,?,?)')
+          .run(pid, kind, size, colour, price, qty, barcode, sku, catalog.searchText(prod, { size, colour, barcode, sku })).lastInsertRowid);
         if (qty) db.prepare('insert into stock_moves (item_id, delta, reason) values (?,?,?)').run(id, qty, 'Opening stock');
         made.push(id);
       }
@@ -119,6 +121,7 @@ export function createApi(db) {
           if (style_code !== p.style_code && db.prepare('select 1 from products where style_code = ? and id != ?').get(style_code, id)) throw new Bad(`The style code ${style_code} is already used`);
         }
         db.prepare('update products set name = ?, category = ?, category_id = ?, hsn = ?, style_code = ? where id = ?').run(name, category, category_id, hsn, style_code, id);
+        catalog.refreshSearch(db, 'product_id = ?', id);
         return db.prepare('select id, name, category, category_id, hsn, gst_rate, style_code from products where id = ?').get(id);
       });
     },
@@ -128,6 +131,7 @@ export function createApi(db) {
       if (db.prepare('select 1 from items where sku = ? and id != ?').get(sku, id)) throw new Bad(`The SKU ${sku} is already used`);
       const r = db.prepare('update items set sku = ? where id = ?').run(sku, id);
       if (!r.changes) throw new Bad('Item not found');
+      catalog.refreshSearch(db, 'id = ?', id);
       return db.prepare(`${itemSelect} where i.id = ?`).get(id);
     },
 
@@ -155,12 +159,12 @@ export function createApi(db) {
     },
 
     labels(spec) {
-      // spec: "12:2,15:1" = item 12 twice, item 15 once
+      // spec: "12:2,15:1" = item 12 twice, item 15 once. At most 1,000 labels in one go, so the page stays light.
       const out = [];
-      for (const part of String(spec).split(',').filter(Boolean)) {
+      for (const part of String(spec).split(',').filter(Boolean).slice(0, 400)) {
         const [id, copies] = part.split(':').map(Number);
         const row = db.prepare(`${itemSelect} where i.id = ?`).get(id);
-        if (row) for (let i = 0; i < Math.min(copies || 1, 200); i++) out.push(row);
+        if (row) for (let i = 0; i < Math.min(copies || 1, 200) && out.length < LABEL_MAX; i++) out.push(row);
       }
       return out;
     },
@@ -302,7 +306,9 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/auth\/me$/, 'public', (c) => ({ user: c.user, needs_setup: auth.needsSetup(db), ...(c.user ? { two_factor: auth.twoFactorStatus(db, c.user) } : {}) })],
 
     // ---- anyone signed in
-    ['GET', /^\/api\/items$/, 'user', (c) => hideCost(c.user, api.listItems(c.url.searchParams.get('q') ?? ''))],
+    ['GET', /^\/api\/items$/, 'user', (c) => { const r = api.listItems(Object.fromEntries(c.url.searchParams)); return { ...r, items: hideCost(c.user, r.items) }; }],
+    ['GET', /^\/api\/stock$/, 'user', (c) => stock.listStock(db, Object.fromEntries(c.url.searchParams))],
+    ['GET', /^\/api\/stock\/(\d+)$/, 'user', (c) => { const r = stock.productItems(db, id(c.m), c.url.searchParams.get('q') ?? ''); return { ...r, items: hideCost(c.user, r.items) }; }],
     ['GET', /^\/api\/lookup$/, 'user', (c) => hideCost(c.user, api.lookup(c.url.searchParams.get('code') ?? ''))],
     ['GET', /^\/api\/settings$/, 'user', () => billing.getSettings(db)],
     ['GET', /^\/api\/categories$/, 'user', () => catalog.listCategories(db)],
@@ -339,6 +345,7 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/categories$/, 'admin', async (c) => [201, catalog.createCategory(db, await c.body())], (c, r) => `Added category ${r.name}`],
     ['POST', /^\/api\/categories\/reorder$/, 'admin', async (c) => catalog.reorderCategories(db, (await c.body()).ids), () => 'Categories reordered'],
     ['PUT', /^\/api\/categories\/(\d+)$/, 'admin', async (c) => catalog.updateCategory(db, id(c.m), await c.body()), (c) => `Category #${id(c.m)} changed: ${c.bodyText}`],
+    ['GET', /^\/api\/labels\/select$/, 'admin', (c) => stock.pickForLabels(db, Object.fromEntries(c.url.searchParams))],
     ['GET', /^\/api\/labels$/, 'admin', (c) => api.labels(c.url.searchParams.get('items') ?? '')],
     ['POST', /^\/api\/items\/(\d+)\/stock$/, 'admin', async (c) => api.adjustStock(id(c.m), await c.body()), (c) => `Stock changed on item #${id(c.m)}: ${c.bodyText}`],
     ['PUT', /^\/api\/items\/(\d+)\/price$/, 'admin', async (c) => api.setPrice(id(c.m), await c.body()), (c) => `Price changed on item #${id(c.m)}: ${c.bodyText}`],
@@ -361,7 +368,17 @@ export function createApp(db, options = {}) {
       const body = c.m[1] === 'sales-register' ? reports.salesRegisterCsv(db, range) : c.m[1] === 'purchase-register' ? reports.purchaseRegisterCsv(db, range) : c.m[1] === 'profit' ? reports.profitCsv(db, range) : reports.gstSummaryCsv(db, range);
       return { file: '﻿' + body, type: 'text/csv; charset=utf-8', name: `${c.m[1]}-${range.from}-to-${range.to}.csv` }; // the BOM makes Excel read ₹ and Indian names correctly
     }, (c) => `Downloaded ${c.m[1]}`],
-    ['GET', /^\/api\/backup\.json$/, 'admin', () => ({ file: JSON.stringify({ app: 'tillo', made_at: new Date(now()).toISOString(), tables: dumpAll(db) }, null, 1), name: `tillo-backup-${new Date(now()).toISOString().slice(0, 10)}.json`, type: 'application/json' }), () => 'Downloaded a full backup'],
+    ['GET', /^\/api\/backup\.json$/, 'admin', () => {
+      // One file, for shops small enough to build it in one go. A big shop's backup comes in slices (below), so no single request has to hold everything.
+      if (db.prepare('select count(*) as n from items').get().n + db.prepare('select count(*) as n from bill_lines').get().n > BACKUP_ONE_FILE_MAX) throw new Bad('Your shop is too big to download in one go. Use the Download a full backup button in the app: it fetches the data in parts and puts them together.');
+      return { file: JSON.stringify({ app: 'tillo', made_at: new Date(now()).toISOString(), tables: dumpAll(db) }, null, 1), name: `tillo-backup-${new Date(now()).toISOString().slice(0, 10)}.json`, type: 'application/json' };
+    }, () => 'Downloaded a full backup'],
+    ['GET', /^\/api\/backup-parts$/, 'admin', () => ({ made_at: new Date(now()).toISOString(), tables: dumpTableNames(db).map((name) => ({ name, rows: db.prepare(`select count(*) as n from ${name}`).get().n })) }), () => 'Started a full backup download'],
+    ['GET', /^\/api\/backup-part$/, 'admin', (c) => {
+      const table = c.url.searchParams.get('table') ?? '';
+      if (!dumpTableNames(db).includes(table)) throw new Bad('Unknown table');
+      return dumpPart(db, table, c.url.searchParams.get('after'), 2000);
+    }],
     ['GET', /^\/api\/users$/, 'admin', () => auth.listUsers(db)],
     ['POST', /^\/api\/users$/, 'admin', async (c) => [201, await auth.createUser(db, await c.body(), c.user, now())]],
     ['PUT', /^\/api\/users\/(\d+)$/, 'admin', async (c) => auth.updateUser(db, id(c.m), await c.body(), c.user, now())],

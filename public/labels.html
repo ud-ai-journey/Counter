@@ -18,6 +18,8 @@
   .label .shop { font-size: 8px; text-transform: uppercase; letter-spacing: .5px; }
   .label .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .label .price { font-size: 14px; font-weight: 700; }
+  .label .sku { font-size: 8px; letter-spacing: .3px; }
+  .note { color: #6f6169; }
   .label svg { width: 100%; height: auto; } /* sized by width, so the bars use the whole label: wide bars are what a phone camera reads */
   @media print {
     .bar { display: none; }
@@ -32,6 +34,8 @@
   <button class="printbtn" onclick="print()">Print</button>
   <span>Label width <input id="w" value="50"> mm &nbsp; height <input id="h" value="30"> mm</span>
   <span>Shop name on label <input id="shop" style="width:140px"></span>
+  <label style="display:flex;gap:6px;align-items:center;min-height:44px"><input type="checkbox" id="showSku" style="width:22px;height:22px"> Show SKU (your own code) on the label</label>
+  <span id="capNote" class="note" hidden>The first 1,000 labels are shown. Print these, then go back and choose the rest.</span>
 </div>
 <div class="sheet" id="sheet"></div>
 <script src="vendor/JsBarcode.all.min.js"></script>
@@ -40,6 +44,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const spec = new URLSearchParams(location.search).get('items') || '';
 const shop = document.getElementById('shop');
 shop.value = localStorage.shopName && localStorage.shopName !== 'My Boutique' ? localStorage.shopName : ''; // only a name typed here is remembered; otherwise the shop's own name is used
+const showSku = document.getElementById('showSku');
+showSku.checked = localStorage.showSku === '1';
+showSku.onchange = () => { localStorage.showSku = showSku.checked ? '1' : '0'; draw(); };
 let rows = [];
 
 function draw() {
@@ -47,14 +54,14 @@ function draw() {
   document.documentElement.style.setProperty('--h', document.getElementById('h').value + 'mm');
   const sheet = document.getElementById('sheet');
   sheet.innerHTML = rows.map((r, n) => `<div class="label"><div class="shop">${esc(shop.value)}</div>
-    <div class="name">${esc(r.name)}</div><div>${esc([r.size, r.colour].filter(Boolean).join(' · '))}</div>
+    <div class="name">${esc(r.name)}</div><div>${esc([r.size, r.colour].filter(Boolean).join(' · '))}</div>${showSku.checked && r.sku ? `<div class="sku">${esc(r.sku)}</div>` : ''}
     <svg id="b${n}"></svg><div class="price">₹${Number(r.price).toLocaleString('en-IN')}</div></div>`).join('');
   rows.forEach((r, n) => { JsBarcode('#b' + n, r.barcode, { format: 'CODE128', displayValue: true, fontSize: 12, marginTop: 0, marginBottom: 0, marginLeft: 10, marginRight: 10, height: 34, width: 2 }); });
 }
 for (const id of ['w', 'h']) document.getElementById(id).oninput = draw;
 shop.oninput = () => { localStorage.shopName = shop.value; draw(); };
 Promise.all([fetch('api/labels?items=' + encodeURIComponent(spec)).then((r) => r.json()), fetch('api/settings').then((r) => r.json()).catch(() => ({}))])
-  .then(([d, s]) => { rows = d; if (!shop.value) shop.value = s.shop_name || ''; draw(); });
+  .then(([d, s]) => { rows = d; document.getElementById('capNote').hidden = d.length < 1000; if (!shop.value) shop.value = s.shop_name || ''; draw(); });
 </script>
 </body>
 </html>

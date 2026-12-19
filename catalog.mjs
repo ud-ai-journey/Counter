@@ -34,6 +34,14 @@ export function uniqueSku(db, base, takenNow = new Set()) {
   return sku;
 }
 
+// ---- the words a search looks through: product name, category, style code, size, colour, barcode and SKU, kept in lower case in items.search
+// (and in a trigram index over it, see dbcore.mjs), so "blue kurti M" or half a barcode finds things without reading every row.
+const lowerAscii = (s) => String(s ?? '').replace(/[A-Z]/g, (c) => c.toLowerCase()); // SQLite's lower() only does A-Z too, so the two always agree
+export const searchText = (product, item) => lowerAscii([product.name, product.category, product.style_code ?? '', item.size, item.colour, item.barcode, item.sku ?? ''].join(' '));
+export const SEARCH_SQL = `lower((select name || ' ' || category || ' ' || coalesce(style_code, '') from products where id = items.product_id) || ' ' || size || ' ' || colour || ' ' || barcode || ' ' || coalesce(sku, ''))`;
+// Re-make the search words of some items after a name, category, style code or SKU changed. `where` is a condition on items.
+export function refreshSearch(db, where, ...args) { db.prepare(`update items set search = ${SEARCH_SQL} where ${where}`).run(...args); }
+
 export function listCategories(db) {
   return db.prepare(`select c.id, c.name, c.prefix, c.hsn, c.sort, c.active, c.gst_rule_id,
       (select count(*) from products p where p.category_id = c.id) as products
@@ -75,7 +83,7 @@ export function updateCategory(db, id, body) {
       .run(name, body.prefix === undefined ? cur.prefix : cleanPrefix(body.prefix, name), body.hsn === undefined ? cur.hsn : cleanHsn(body.hsn),
         body.active === undefined ? cur.active : (body.active ? 1 : 0), id);
     // Reports group by the category's name as kept on each product, so a rename follows its products.
-    if (name !== cur.name) db.prepare('update products set category = ? where category_id = ?').run(name, id);
+    if (name !== cur.name) { db.prepare('update products set category = ? where category_id = ?').run(name, id); refreshSearch(db, 'product_id in (select id from products where category_id = ?)', id); }
     return listCategories(db).find((c) => c.id === id);
   });
 }
@@ -150,6 +158,6 @@ export function backfillCatalog(db) {
     for (const i of db.prepare(`select i.id, i.size, i.colour, p.style_code from items i join products p on p.id = i.product_id where i.sku is null order by i.id`).all()) {
       db.prepare('update items set sku = ? where id = ?').run(uniqueSku(db, skuBase(i.style_code, i.size, i.colour)), i.id);
     }
-    db.prepare("insert into settings (key, value) values ('catalog_v1', '1')").run();
+    db.prepare("insert or ignore into settings (key, value) values ('catalog_v1', '1')").run();
   });
 }

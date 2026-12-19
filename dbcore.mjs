@@ -2,7 +2,7 @@
 // a Cloudflare Durable Object's SQLite in production). A "db" here is anything with:
 //   prepare(sql) -> { run(...args), get(...args), all(...args) }     exec(sql)     and optionally transaction(fn)
 
-import { backfillCatalog } from './catalog.mjs';
+import { backfillCatalog, refreshSearch } from './catalog.mjs';
 
 export const SCHEMA = `
     create table if not exists products (
@@ -300,9 +300,38 @@ export function migrate(db) {
   addColumn('items', 'sku', 'text');                                      // one size and colour of it, e.g. KUR-0012-M-BLU
   db.exec(`create unique index if not exists products_style on products (style_code) where style_code is not null;
     create unique index if not exists items_sku on items (sku) where sku is not null;
-    create index if not exists items_product on items (product_id);
-    create index if not exists products_category on products (category_id);`);
+    create index if not exists products_category on products (category_id);
+    create index if not exists products_name on products (name collate nocase, id);`);
   backfillCatalog(db);
+  migrateSearch(db, addColumn);
+}
+
+// Fast, forgiving search for shops with tens of thousands of items. items.search holds the lower-case words of each item (product name, category,
+// style code, size, colour, barcode, SKU); items_fts is a trigram index over it (any 3 letters in the middle of a word are found); triggers keep the
+// index in step when an item's search words change. A change to price or quantity does not touch it.
+// items_stock covers everything the stock totals, the stock list and the home screen need, so they read an index and not the whole table.
+function migrateSearch(db, addColumn) {
+  addColumn('items', 'search', 'text');
+  db.exec(`create index if not exists items_stock on items (product_id, active, qty, kind, price_paise, last_cost_paise);
+    create index if not exists items_size on items (size collate nocase);`);
+  if (!db.prepare("select 1 from settings where key = 'search_v1'").get()) {
+    // first time (an old database): make the words for every item, then build the index from them, then switch the triggers on
+    db.exec(`drop trigger if exists items_fts_ai; drop trigger if exists items_fts_ad; drop trigger if exists items_fts_au; drop table if exists items_fts;`);
+    refreshSearch(db, '1 = 1');
+    db.exec(`create virtual table items_fts using fts5(search, content='items', content_rowid='id', tokenize='trigram');
+      insert into items_fts (items_fts) values ('rebuild');`);
+    db.prepare("insert or ignore into settings (key, value) values ('search_v1', '1')").run();
+  }
+  db.exec(`create trigger if not exists items_fts_ai after insert on items begin
+      insert into items_fts (rowid, search) values (new.id, coalesce(new.search, ''));
+    end;
+    create trigger if not exists items_fts_ad after delete on items begin
+      insert into items_fts (items_fts, rowid, search) values ('delete', old.id, coalesce(old.search, ''));
+    end;
+    create trigger if not exists items_fts_au after update of search on items begin
+      insert into items_fts (items_fts, rowid, search) values ('delete', old.id, coalesce(old.search, ''));
+      insert into items_fts (rowid, search) values (new.id, coalesce(new.search, ''));
+    end;`);
 }
 
 const depth = new WeakMap();
@@ -331,14 +360,25 @@ export function nextBarcode(db) {
   return String(n);
 }
 
-// A plain copy of every table, for the admin's backup download.
+// Tables that never leave the database: sign-in tokens, recovery-code hashes, and the search index (rebuilt from items.search).
+const NEVER_DUMPED = (t) => t === 'sessions' || t === 'recovery_codes' || t.startsWith('items_fts');
+export const dumpTableNames = (db) => db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all().map((t) => t.name).filter((t) => !NEVER_DUMPED(t));
+// Rows as they go into a backup: no password hashes or authenticator secrets, no derived search words.
+function scrubRow(table, r) {
+  if (table === 'users') { const { pw_hash, totp_secret, totp_pending, ...u } = r; return u; }
+  if (table === 'items') { const { search, ...i } = r; return i; }
+  return { ...r };
+}
+// One slice of a table, in row order: the rows after `after`, at most `limit`. `next` is where to carry on (null when done).
+export function dumpPart(db, table, after = 0, limit = 2000) {
+  const rows = db.prepare(`select rowid as _rowid_, * from ${table} where rowid > ? order by rowid limit ?`).all(Number(after) || 0, limit + 1);
+  const more = rows.length > limit, page = rows.slice(0, limit);
+  return { table, rows: page.map(({ _rowid_, ...r }) => scrubRow(table, r)), next: more ? page[page.length - 1]._rowid_ : null };
+}
+
+// A plain copy of every table, for the admin's backup download. Only for shops small enough to build in one piece: a big shop is fetched in slices (dumpPart).
 export function dumpAll(db) {
-  const tables = db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all().map((t) => t.name);
   const out = {};
-  for (const t of tables) {
-    if (t === 'sessions' || t === 'recovery_codes') continue; // sign-in tokens and recovery code hashes never leave the database
-    out[t] = db.prepare(`select * from ${t}`).all().map((r) => ({ ...r }));
-    if (t === 'users') out[t] = out[t].map(({ pw_hash, totp_secret, totp_pending, ...u }) => u); // and neither do password hashes or authenticator secrets
-  }
+  for (const t of dumpTableNames(db)) out[t] = db.prepare(`select * from ${t}`).all().map((r) => scrubRow(t, { ...r }));
   return out;
 }

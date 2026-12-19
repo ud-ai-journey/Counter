@@ -243,9 +243,22 @@
 
   <section id="stock" hidden>
     <div class="row"><h2 style="margin:0">Stock</h2><button class="ghost" id="newProduct" data-admin>+ New product</button></div>
-    <input id="q" style="margin-top:12px" type="search" placeholder="Search name, colour, size, barcode">
+    <div class="muted" id="stkSummary" style="margin-top:6px">&nbsp;</div>
+    <input id="q" style="margin-top:10px" type="search" placeholder="Search name, colour, size, barcode or SKU" autocomplete="off">
+    <div class="grid2" style="margin-top:8px">
+      <select id="stCat" aria-label="Category"><option value="">All categories</option></select>
+      <select id="stStatus" aria-label="Show"><option value="all">All items</option><option value="in">In stock</option><option value="low">Running low</option><option value="out">Sold out</option></select>
+    </div>
+    <select id="stSort" aria-label="Order" style="margin-top:8px"><option value="">A to Z</option><option value="newest">Newest first</option><option value="lowest">Lowest stock first</option><option value="cheapest">Cheapest first</option></select>
+    <div class="card soft" id="pickBar" data-admin style="margin:10px 0 0">
+      <div class="row"><strong id="pickCount">No labels chosen</strong><span class="chipset"><button class="ghost" id="pickAll" type="button">Select all shown</button><button class="ghost" id="pickClear" type="button" hidden>Clear</button></span></div>
+      <div class="muted" id="pickNote" style="margin-top:4px">Tick "Print label" on a size, or select everything that matches your search.</div>
+      <button class="primary" id="printSel" style="margin-top:10px" hidden>Print labels</button>
+    </div>
     <div id="list"></div>
-    <button class="primary" id="printSel" data-admin>Print labels for selected</button>
+    <button class="ghost" id="stkMore" type="button" hidden style="width:100%;margin-top:6px">Show more</button>
+    <div id="stkEnd" class="muted" style="text-align:center;padding:14px 0"></div>
+    <div id="stkSentinel" style="height:1px"></div>
   </section>
 
   <section id="add" hidden>
@@ -473,7 +486,7 @@
     <button class="primary cta" id="saveShop">Save</button>
     <h2 style="margin-top:24px">Backup</h2>
     <p class="muted">A copy of all your shop's data (bills, stock, customers, orders) as one file. Passwords and sign-in tokens are never included. Keep a copy somewhere safe now and then.</p>
-    <a href="api/backup.json" download><button class="ghost" style="width:100%">Download a full backup</button></a>
+    <button class="ghost" id="dlBackup" style="width:100%">Download a full backup</button><div id="bkMsg" class="muted" style="margin-top:6px"></div>
     </div>
     <p class="muted" style="text-align:center;margin-top:28px">Powered by <a href="https://fawlabs.in" target="_blank" rel="noopener">fawlabs.in</a></p>
   </section>

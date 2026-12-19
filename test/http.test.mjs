@@ -80,9 +80,9 @@ test('every route is locked the way its table says, so a new route cannot be lef
 
 test('a biller can bill and look things up, but never sees what the shop paid for the goods', async () => {
   const s = await seeded();
-  const ownerItems = (await s.owner.get('/api/items')).data;
+  const ownerItems = (await s.owner.get('/api/items')).data.items;
   assert.ok('last_cost_paise' in ownerItems[0]);
-  assert.ok(!('last_cost_paise' in (await s.biller.get('/api/items')).data[0]));
+  assert.ok(!('last_cost_paise' in (await s.biller.get('/api/items')).data.items[0]));
   assert.ok(!('last_cost_paise' in (await s.biller.get('/api/lookup?code=' + s.item.barcode)).data));
   const bill = await s.biller.post('/api/bills', { client_key: 'b1', lines: [{ item_id: s.item.id, qty: 1 }], payments: [{ method: 'cash', amount: 2000 }] });
   assert.equal(bill.status, 201);
@@ -99,7 +99,7 @@ test('billers cannot change prices, stock, products, suppliers, settings, people
     ['GET', '/api/audit'], ['GET', '/api/users'], ['GET', '/api/suppliers'], ['GET', '/api/reports/gst-summary.csv'],
   ];
   for (const [m, p, b] of tries) assert.equal((await s.biller.call(m, p, b)).status, 403, `${m} ${p}`);
-  assert.equal((await s.owner.get('/api/items')).data[0].price, 2000);                     // nothing moved
+  assert.equal((await s.owner.get('/api/items')).data.items[0].price, 2000);                     // nothing moved
   assert.equal((await s.owner.get('/api/settings')).data.shop_name, 'Test Boutique');
   await s.close();
 });
@@ -801,5 +801,31 @@ test('categories and codes over HTTP: billers may read the list but not change i
   assert.equal((await s.owner.post('/api/products', { name: 'Bad', variants: [{ size: 'M, L', price: 1 }] })).status, 400);
   const log = (await s.owner.get('/api/audit?limit=50')).data.map((r) => r.detail).join('\n');
   assert.match(log, /Added category Pattu lehenga/); assert.match(log, /SKU changed on item/); assert.match(log, /Added 1 size to "Bridal lehenga"/);
+  await s.close();
+});
+
+test('stock over HTTP: pages with a next marker, billers never get costs, search works, big-shop backup comes in slices', async () => {
+  const s = await seeded();
+  for (let p = 0; p < 12; p++) await s.owner.post('/api/products', { name: `Kurti ${p}`, category: 'Kurti', variants: ['S', 'M', 'L', 'XL'].map((z) => ({ size: z, colour: 'Blue', price: 500, qty: 2 })) });
+  const first = (await s.biller.get('/api/stock')).data;
+  assert.equal(first.products.length, 13); assert.equal(first.next, null); assert.equal(first.totals.products, 13);
+  assert.equal((await s.biller.get('/api/stock?limit=5')).data.next, 5);
+  const page = (await s.biller.get('/api/items?q=kurti%20blue%20m&limit=5')).data;
+  assert.equal(page.items.length, 5); assert.equal(page.next, 5); assert.ok(page.items.every((i) => !('last_cost_paise' in i)));
+  const detail = (await s.biller.get(`/api/stock/${first.products[0].id}`)).data;
+  assert.ok(detail.items.length > 0 && detail.items.every((i) => !('last_cost_paise' in i)));
+  assert.equal((await s.biller.get('/api/labels/select')).status, 403);
+  assert.equal((await s.owner.get('/api/labels/select?q=kurti')).data.items.length, 48);
+  // backup in slices: the list, then a slice; the old one-file download still works for a small shop
+  assert.equal((await s.biller.get('/api/backup-parts')).status, 403);
+  const parts = (await s.owner.get('/api/backup-parts')).data;
+  assert.ok(parts.tables.some((t) => t.name === 'items' && t.rows === 49));
+  const slice = (await s.owner.get('/api/backup-part?table=items&after=0')).data;
+  assert.equal(slice.rows.length, 49); assert.equal(slice.next, null); assert.ok(!('search' in slice.rows[0]));
+  assert.equal((await s.owner.get('/api/backup-part?table=sessions')).status, 400);
+  assert.equal((await s.owner.get('/api/backup-part?table=items_fts_data')).status, 400);
+  assert.equal((await s.owner.get('/api/backup.json')).status, 200);
+  const log = (await s.owner.get('/api/audit?limit=20')).data.map((r) => r.detail).join('\n');
+  assert.match(log, /Started a full backup download/);
   await s.close();
 });

@@ -73,8 +73,8 @@ function staffSales(db, from, to) {
   return [...rows.values()].sort((a, b) => b.net_paise - a.net_paise || a.name.localeCompare(b.name));
 }
 
-// Items to look at: out of stock (variants) or counted below zero.
-const STOCK_ATTENTION = `from items i join products p on p.id = i.product_id where i.active = 1 and (i.qty < 0 or (i.kind = 'variant' and i.qty = 0))`;
+// Items to look at: out of stock (variants) or counted below zero. (Written so the items_stock index answers it without reading whole rows.)
+const STOCK_ATTENTION = `from items i join products p on p.id = i.product_id where i.active = 1 and i.qty <= 0 and (i.qty < 0 or i.kind = 'variant')`;
 function stockAttention(db, limit) {
   const items = db.prepare(`select p.name, i.size, i.colour, i.qty, i.kind ${STOCK_ATTENTION} order by i.qty, p.name limit ?`).all(limit)
     .map((r) => ({ name: r.name, descr: [r.size, r.colour].filter(Boolean).join(' · '), qty: r.qty }));
@@ -82,12 +82,11 @@ function stockAttention(db, limit) {
   return { count, items };
 }
 function stockTotals(db) {
-  const s = db.prepare(`select count(*) as items, coalesce(sum(case when qty > 0 then qty else 0 end),0) as units,
-      coalesce(sum(case when qty > 0 then qty * price_paise else 0 end),0) as retail,
-      coalesce(sum(case when qty > 0 then qty * last_cost_paise else 0 end),0) as cost,
-      coalesce(sum(case when qty > 0 and last_cost_paise = 0 then 1 else 0 end),0) as no_cost
-    from items where active = 1`).get();
-  return { items: s.items, units: s.units, retail_paise: s.retail, cost_paise: s.cost, items_without_cost: s.no_cost };
+  const n = db.prepare('select count(*) as n from items where active = 1').get().n;
+  const s = db.prepare(`select coalesce(sum(qty),0) as units, coalesce(sum(qty * price_paise),0) as retail, coalesce(sum(qty * last_cost_paise),0) as cost,
+      coalesce(sum(case when last_cost_paise = 0 then 1 else 0 end),0) as no_cost
+    from items where active = 1 and qty > 0`).get();
+  return { items: n, units: s.units, retail_paise: s.retail, cost_paise: s.cost, items_without_cost: s.no_cost };
 }
 
 export function getReport(db, range, now = new Date()) {

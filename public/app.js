@@ -255,47 +255,142 @@ function finishBill(bill) {
 DONE_ACTS.newBill = () => show('bill');
 
 // ================= STOCK =================
-const picked = new Map();
+// One card per product (a shop with 50,000 sizes has far fewer products), 40 at a time, with a size list that opens on a tap.
+// Everything is fetched a page at a time; the page never holds more than STK_MAX cards, so it stays quick however big the shop is.
+const picked = new Map();   // item id -> copies; ticks survive paging, searching and filtering
+const STK_MAX = 400;
+let stk = { offset: 0, next: null, loading: false, gen: 0, shown: 0 };
+const fmtN = (n) => Number(n).toLocaleString('en-IN');
+const stockWord = (i) => (i.kind === 'piece' ? (i.qty > 0 ? 'In stock' : 'Sold out') : i.qty > 0 ? `${i.qty} in stock` : 'Sold out');
+const stkQuery = () => `q=${encodeURIComponent($('q').value.trim())}&category=${encodeURIComponent($('stCat').value)}&status=${$('stStatus').value}&sort=${$('stSort').value}`;
+
 let timer;
-$('q').oninput = () => { clearTimeout(timer); timer = setTimeout(loadStock, 200); };
-async function loadStock() {
-  const items = await api('api/items?q=' + encodeURIComponent($('q').value));
-  $('list').innerHTML = items.length ? items.map((i) => itemCard(i, `
-    <div class="row" data-admin style="margin-top:10px">
-      <label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-pick="${i.id}" ${picked.has(i.id) ? 'checked' : ''}> Print label</label>
-      <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}">
-    </div>
-    <div class="row" data-admin style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap">
-      ${i.kind === 'variant' ? `<button class="ghost" data-adj="${i.id}">Change stock</button>` : ''}
-      <button class="ghost" data-price="${i.id}" data-cur="${i.price}">Change price</button></div>`)).join('')
-    : '<p class="muted">Nothing here yet. Add a product first.</p>';
+$('q').oninput = () => { clearTimeout(timer); timer = setTimeout(loadStock, 250); };
+for (const id of ['stCat', 'stStatus', 'stSort']) $(id).onchange = loadStock;
+
+async function loadStock() { // a fresh list: new search or filter
+  stk = { offset: 0, next: null, loading: false, gen: stk.gen + 1, shown: 0 };
+  $('list').innerHTML = ''; $('stkEnd').textContent = ''; $('stkMore').hidden = true;
+  if ($('stCat').options.length <= 1) fillStockCategories();
+  await loadMoreStock();
+  drawPickBar();
 }
+async function fillStockCategories() {
+  try {
+    const list = await api('api/categories');
+    $('stCat').innerHTML = '<option value="">All categories</option>' + list.filter((c) => c.active || c.products).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('') + '<option value="none">No category</option>';
+  } catch (e) { /* the filter just stays on "All" */ }
+}
+async function loadMoreStock() {
+  if (stk.loading || (stk.shown > 0 && stk.next === null) || stk.shown >= STK_MAX) return;
+  stk.loading = true; const gen = stk.gen;
+  try {
+    const r = await api(`api/stock?${stkQuery()}&offset=${stk.offset}`);
+    if (gen !== stk.gen) return; // a newer search has started: drop this answer
+    $('stkSummary').innerHTML = `<strong>${fmtN(r.totals.products)}</strong> products · <strong>${fmtN(r.totals.pieces)}</strong> pieces · <span class="${r.totals.sold_out ? 'low' : ''}"><strong>${fmtN(r.totals.sold_out)}</strong> sold out</span>`;
+    $('list').insertAdjacentHTML('beforeend', r.products.map(productCard).join(''));
+    stk.shown += r.products.length; stk.next = r.next; stk.offset = r.next ?? stk.offset;
+    $('stkEnd').textContent = !stk.shown ? '' : stk.next === null ? '' : stk.shown >= STK_MAX ? `Showing the first ${STK_MAX}. Search or choose a category to find the rest.` : 'Loading more…';
+    $('stkMore').hidden = stk.next === null || stk.shown >= STK_MAX;
+    if (stk.next !== null && stk.shown < STK_MAX) setTimeout(() => { if (nearEnd()) loadMoreStock(); }, 0); // a tall screen may still show the end of the list
+    if (!stk.shown) $('list').innerHTML = `<p class="muted">${$('q').value || $('stCat').value || $('stStatus').value !== 'all' ? 'Nothing matches. Try fewer words, or clear the filters.' : 'Nothing here yet. Add a product first.'}</p>`;
+  } catch (e) { if (gen === stk.gen) $('stkEnd').textContent = e.message; }
+  finally { if (gen === stk.gen) stk.loading = false; }
+}
+const nearEnd = () => $('stock').offsetParent !== null && $('stkSentinel').getBoundingClientRect().top < window.innerHeight + 400;
+new IntersectionObserver((e) => { if (e[0].isIntersecting && nearEnd()) loadMoreStock(); }, { rootMargin: '400px' }).observe($('stkSentinel'));
+$('stkMore').onclick = loadMoreStock;
+
+function productCard(p) {
+  const price = p.price_lo_paise === p.price_hi_paise ? rp(p.price_lo_paise) : `${rp(p.price_lo_paise)} – ${rp(p.price_hi_paise)}`;
+  const state = p.sold_out ? '<span class="low">Sold out</span>' : `<span class="good">${fmtN(p.qty)} in stock</span>${p.low_sizes ? ` · <span class="low">${p.low_sizes} running low</span>` : ''}`;
+  return `<div class="card" data-prod="${p.id}"><div class="row"><div style="min-width:0"><strong>${esc(p.name)}</strong>
+    <div class="muted">${esc(p.category || 'No category')}${p.style_code ? ' · ' + esc(p.style_code) : ''}</div></div><div class="price" style="text-align:right">${price}</div></div>
+    <div class="row muted" style="margin-top:6px"><span>${p.has_piece && p.sizes === 1 ? 'One piece' : `${p.sizes} size${p.sizes === 1 ? '' : 's'}`}</span><span>${state}</span></div>
+    <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" data-open="${p.id}">Show sizes</button>
+      <button class="ghost" data-admin data-addsize="${p.id}" data-pname="${esc(p.name)}" data-style="${esc(p.style_code || '')}" data-piece="${p.has_piece ? 1 : 0}">+ Add a size</button></div>
+    <div class="sizes" hidden></div></div>`;
+}
+function variantRow(i) {
+  return `<div class="var" ${i.match ? 'style="background:var(--accent-soft);border-radius:10px;padding:6px 8px"' : ''}><div class="row"><div><strong>${esc(describe(i)) || 'One item'}</strong>
+    <div class="muted">Barcode ${esc(i.barcode)}${i.sku ? ' · SKU ' + esc(i.sku) : ''}</div></div><div style="text-align:right"><div class="price" style="font-size:17px">${rupees(i.price)}</div><div class="${i.qty > 0 ? 'good' : 'low'}">${stockWord(i)}</div></div></div>
+    <div class="row" data-admin style="margin-top:8px"><label style="margin:0;display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" style="width:22px;height:22px" data-pick="${i.id}" ${picked.has(i.id) ? 'checked' : ''}> Print label</label>
+      <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}" aria-label="How many labels"></div>
+    <div class="row" data-admin style="margin-top:6px;justify-content:flex-start;gap:8px;flex-wrap:wrap">
+      ${i.kind === 'variant' ? `<button class="ghost" data-adj="${i.id}">Change stock</button>` : ''}
+      <button class="ghost" data-price="${i.id}" data-cur="${i.price}">Change price</button><button class="ghost" data-sku="${i.id}" data-cur="${esc(i.sku || '')}">Change SKU</button></div></div>`;
+}
+async function openSizes(card) {
+  const box = card.querySelector('.sizes'), btn = card.querySelector('[data-open]');
+  if (!box.hidden) { box.hidden = true; btn.textContent = 'Show sizes'; return; }
+  btn.disabled = true;
+  try {
+    const r = await api(`api/stock/${card.dataset.prod}?q=${encodeURIComponent($('q').value.trim())}`);
+    box.innerHTML = r.items.map(variantRow).join('') || '<p class="muted">No sizes.</p>'; box.hidden = false; btn.textContent = 'Hide sizes';
+  } catch (e) { alert(e.message); } finally { btn.disabled = false; }
+}
+async function refreshCard(card) { // after a stock or price change: this product's numbers and its sizes, not the whole list
+  const open = !card.querySelector('.sizes').hidden;
+  const pid = card.dataset.prod;
+  const fresh = await api(`api/stock/${pid}`);
+  const sum = fresh.items.reduce((a, i) => ({ qty: a.qty + Math.max(i.qty, 0), lo: Math.min(a.lo, i.price_paise), hi: Math.max(a.hi, i.price_paise), low: a.low + (i.kind === 'variant' && i.qty >= 1 && i.qty <= 3 ? 1 : 0) }), { qty: 0, lo: Infinity, hi: 0, low: 0 });
+  const p = { ...fresh.product, sizes: fresh.items.length, qty: sum.qty, price_lo_paise: sum.lo, price_hi_paise: sum.hi, low_sizes: sum.low, has_piece: fresh.items.some((i) => i.kind === 'piece'), sold_out: sum.qty <= 0 };
+  const holder = document.createElement('div'); holder.innerHTML = productCard(p);
+  card.replaceWith(holder.firstElementChild);
+  if (open) openSizes(document.querySelector(`[data-prod="${pid}"]`));
+}
+
 $('list').onchange = (e) => {
   const id = Number(e.target.dataset.pick || e.target.dataset.copies);
   if (!id) return;
   const copies = Number(document.querySelector(`[data-copies="${id}"]`).value) || 1;
   if (document.querySelector(`[data-pick="${id}"]`).checked) picked.set(id, copies); else picked.delete(id);
+  drawPickBar();
+};
+function drawPickBar() {
+  const n = picked.size;
+  $('pickCount').textContent = n ? `${n} label${n === 1 ? '' : 's'} chosen` : 'No labels chosen';
+  $('printSel').hidden = !n; $('pickClear').hidden = !n;
+  $('printSel').textContent = `Print labels for ${n} ${n === 1 ? 'size' : 'sizes'}`;
+}
+$('pickClear').onclick = () => { picked.clear(); document.querySelectorAll('[data-pick]').forEach((c) => (c.checked = false)); $('pickNote').textContent = ''; drawPickBar(); };
+$('pickAll').onclick = async () => {
+  try {
+    const r = await api(`api/labels/select?${stkQuery()}`);
+    for (const i of r.items) picked.set(i.id, Math.max(i.qty, 1));
+    document.querySelectorAll('[data-pick]').forEach((c) => (c.checked = picked.has(Number(c.dataset.pick))));
+    $('pickNote').textContent = r.capped ? `Chose the first ${r.cap}. Print these, then choose the rest.` : `Chose all ${r.items.length} that match.`;
+    drawPickBar();
+  } catch (e) { $('pickNote').textContent = e.message; }
 };
 $('list').onclick = async (e) => {
-  if (e.target.dataset.price) { // a new selling price (with GST); bills already made keep the price they were made at
-    const next = prompt('New price with GST (₹)?', e.target.dataset.cur);
-    if (next === null || next.trim() === '') return;
-    if (!(Number(next) > 0)) return alert('Enter the price as a number, more than zero.');
-    try { await api(`api/items/${e.target.dataset.price}/price`, { method: 'PUT', body: { price: next.trim() } }); loadStock(); }
-    catch (err) { alert(err.message); }
-    return;
-  }
-  const id = e.target.dataset.adj;
-  if (!id) return;
-  const delta = Number(prompt('Add or remove how many? Use a minus sign to remove, e.g. -2'));
-  if (!delta) return;
-  const reason = prompt('Why? (e.g. New stock from supplier, damaged, counted again)');
-  if (!reason) return;
-  try { await api(`api/items/${id}/stock`, { method: 'POST', body: { delta, reason } }); loadStock(); }
-  catch (err) { alert(err.message); }
+  const card = e.target.closest('[data-prod]');
+  const d = e.target.dataset;
+  if (d.open) return openSizes(card);
+  if (d.addsize) return openAdd({ product_id: Number(d.addsize), name: d.pname, kind: d.piece === '1' ? 'piece' : 'variant', style_code: d.style });
+  try {
+    if (d.price) { // a new selling price (with GST); bills already made keep the price they were made at
+      const next = prompt('New price with GST (₹)?', d.cur);
+      if (next === null || next.trim() === '') return;
+      if (!(Number(next) > 0)) return alert('Enter the price as a number, more than zero.');
+      await api(`api/items/${d.price}/price`, { method: 'PUT', body: { price: next.trim() } }); return refreshCard(card);
+    }
+    if (d.sku) {
+      const next = prompt('SKU (your own code for this size and colour)?', d.cur);
+      if (next === null || next.trim() === '') return;
+      await api(`api/items/${d.sku}/sku`, { method: 'PUT', body: { sku: next.trim() } }); return refreshCard(card);
+    }
+    if (d.adj) {
+      const delta = Number(prompt('Add or remove how many? Use a minus sign to remove, e.g. -2'));
+      if (!delta) return;
+      const reason = prompt('Why? (e.g. New stock from supplier, damaged, counted again)');
+      if (!reason) return;
+      await api(`api/items/${d.adj}/stock`, { method: 'POST', body: { delta, reason } }); return refreshCard(card);
+    }
+  } catch (err) { alert(err.message); }
 };
 $('printSel').onclick = () => {
-  if (!picked.size) return alert('Tick the items you want labels for.');
+  if (!picked.size) return alert('Tick the sizes you want labels for.');
   location.href = inApp('labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(','));
 };
 
@@ -606,8 +701,8 @@ $('bFind').oninput = () => {
   ftimer = setTimeout(async () => {
     const q = $('bFind').value.trim();
     if (!q) { $('bResults').innerHTML = ''; return; }
-    const items = await api('api/items?q=' + encodeURIComponent(q));
-    $('bResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
+    const items = (await api('api/items?limit=8&q=' + encodeURIComponent(q))).items;
+    $('bResults').innerHTML = items.map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
       <div class="muted">${esc(describe(i))} · ${esc(i.barcode)}</div></div>
       ${i.kind === 'piece' && i.qty > 0 ? '<span class="muted">Already in stock</span>' : `<button class="ghost" data-add="${i.id}">Add</button>`}</div></div>`).join('')
       || '<p class="muted">No match. Add it as a new product.</p>';
@@ -969,9 +1064,9 @@ $('rtFindNew').oninput = () => {
   rtNewTimer = setTimeout(async () => {
     const q = $('rtFindNew').value.trim();
     if (!q) { $('rtNewResults').innerHTML = ''; return; }
-    const items = await api('api/items?q=' + encodeURIComponent(q));
+    const items = (await api('api/items?limit=8&q=' + encodeURIComponent(q))).items;
     $('rtNewResults')._items = items;
-    $('rtNewResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
+    $('rtNewResults').innerHTML = items.map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
       <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold out') : i.qty + ' in stock'}</div></div>
       ${i.kind === 'piece' && i.qty < 1 ? '' : `<button class="ghost" data-xadd="${i.id}">Add</button>`}</div></div>`).join('') || '<p class="muted">No match.</p>';
   }, 200);
@@ -1410,3 +1505,30 @@ $('catAdd').onclick = async () => {
   catch (err) { msg($('catMsg'), esc(err.message)); }
 };
 $('openCategories').onclick = () => show('categories');
+
+// ---- the full backup, fetched in parts (a big shop is too much for one request) and put together on the phone
+$('dlBackup').onclick = async () => {
+  $('dlBackup').disabled = true; $('bkMsg').textContent = 'Collecting your data…';
+  try {
+    const list = await api('api/backup-parts');
+    const total = Math.max(list.tables.reduce((a, t) => a + t.rows, 0), 1), tables = {};
+    let done = 0;
+    for (const t of list.tables) {
+      const rows = []; let after = 0;
+      for (;;) {
+        const r = await api(`api/backup-part?table=${encodeURIComponent(t.name)}&after=${after}`);
+        for (const row of r.rows) rows.push(row);
+        done += r.rows.length; $('bkMsg').textContent = `Collecting your data… ${Math.min(99, Math.round((done * 100) / total))}%`;
+        if (r.next === null) break;
+        after = r.next;
+      }
+      tables[t.name] = rows;
+    }
+    const blob = new Blob([JSON.stringify({ app: 'tillo', made_at: list.made_at, tables })], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `tillo-backup-${list.made_at.slice(0, 10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    $('bkMsg').textContent = `Saved ${a.download}. Keep it somewhere safe.`;
+  } catch (e) { $('bkMsg').textContent = e.message; }
+  finally { $('dlBackup').disabled = false; }
+};
