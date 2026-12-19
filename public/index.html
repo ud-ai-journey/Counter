@@ -82,7 +82,7 @@
   .card.hero .big { font-size:38px; letter-spacing:-.8px; line-height:1.15; }
   .card.soft { background:var(--secondary-soft); border-color:transparent; box-shadow:none; }
   .att { border-left:5px solid var(--line); }
-  .att.late { border-left-color:var(--bad); } .att.ready { border-left-color:var(--secondary); } .att.stock { border-left-color:var(--warn); } .att.dues { border-left-color:var(--brand); }
+  .att.late { border-left-color:var(--bad); } .att.ready { border-left-color:var(--secondary); } .att.stock { border-left-color:var(--warn); } .att.stock.out { border-left-color:var(--bad); } .att.stock.run { border-left-color:#ef7d1a; } .att.dues { border-left-color:var(--brand); }
 
   .row { display:flex; justify-content:space-between; gap:8px; align-items:center; }
   .row > button.ghost, .row > a { flex:none; white-space:nowrap; }   /* a button next to a title never wraps its own label */
@@ -101,6 +101,10 @@
   .tag { display:inline-block; font-size:12px; font-weight:600; padding:3px 9px; border-radius:99px; background:var(--secondary-soft); color:var(--secondary-text); }
   .tag.lime { background:var(--accent-soft); color:var(--brand); }
   .low { color:var(--bad); } .good { color:var(--ok); }
+  .out { color:var(--bad); font-weight:700; } .run { color:#c2570c; font-weight:700; }
+  .pill-out, .pill-run { display:inline-block; padding:2px 9px; border-radius:99px; font-weight:700; font-size:13px; }
+  .pill-out { background:var(--bad-soft); color:var(--bad); } .pill-run { background:#fff1e2; color:#c2570c; }
+  .card.s-out { border-left:5px solid var(--bad); } .card.s-run { border-left:5px solid #ef7d1a; } .var.s-out { border-left:4px solid var(--bad); padding-left:8px; } .var.s-run { border-left:4px solid #ef7d1a; padding-left:8px; }
   .msg { padding:11px 13px; border-radius:12px; margin:10px 0; background:var(--bad-soft); color:var(--bad); }
   .msg.ok { background:var(--ok-soft); color:var(--ok); }
   video { width:100%; border-radius:16px; background:#000; aspect-ratio:4/3; object-fit:cover; }
@@ -312,6 +316,9 @@
         <div><label for="pHsn">HSN code</label><input id="pHsn" inputmode="numeric" placeholder="optional"></div>
         <div><label for="pGst">GST %</label><input id="pGst" inputmode="decimal" value="5"><select id="pGstMode" hidden aria-label="How GST is worked out" style="margin-top:6px"><option value="rule">By the price steps</option><option value="fixed">Always this rate</option></select></div>
       </div>
+      <label for="pLow">Tell me when the quantity is down to</label>
+      <input id="pLow" inputmode="numeric" value="3" aria-describedby="pLowHelp">
+      <div class="muted" id="pLowHelp" style="margin-top:4px">When any size has this many pieces or fewer, it shows in orange so you know to order more. At 0 it shows in red as sold out.</div>
       <label for="pStyle">Style code</label>
       <input id="pStyle" autocapitalize="characters" autocomplete="off" placeholder="made for you">
       <div class="muted" style="margin-top:4px">Your own short name for this product, like KUR-0012. Each size and colour gets its own code from it.</div>
@@ -326,7 +333,7 @@
     <div class="chips" id="sizeChips"></div>
     <label for="pColours">Colours (optional)</label>
     <input id="pColours" placeholder="Red, Blue, Green" autocomplete="off">
-    <div id="gridBox" hidden>
+    <div id="gridBox">
       <h2 style="margin-top:18px">Price for each size</h2>
       <p class="muted" style="margin:0 0 6px">Each row gets its own barcode and its own price. Prices include GST.</p>
       <div class="card soft"><label for="samePrice" style="margin-top:0">Same price for all</label>

@@ -82,6 +82,14 @@ function stockAttention(db, limit) {
   const count = db.prepare(`select count(*) as n from items i where ${ATTENTION_WHERE}`).get().n;
   return { count, items };
 }
+// Sizes running low: down to the product's own "tell me" number (or fewer) but not sold out. One-of-a-kind pieces are never "low".
+function stockLow(db, limit) {
+  const where = `i.active = 1 and i.kind = 'variant' and i.qty >= 1 and i.qty <= p.low_at`;
+  const items = db.prepare(`select p.name, i.size, i.colour, i.qty from items i join products p on p.id = i.product_id where ${where} order by i.qty, i.id limit ?`).all(limit)
+    .map((x) => ({ name: x.name, descr: [x.size, x.colour].filter(Boolean).join(' · '), qty: x.qty }));
+  const count = db.prepare(`select count(*) as n from items i join products p on p.id = i.product_id where ${where}`).get().n;
+  return { count, items };
+}
 function stockTotals(db) {
   const n = db.prepare('select count(*) as n from items where active = 1').get().n;
   const s = db.prepare(`select coalesce(sum(qty),0) as units, coalesce(sum(qty * price_paise),0) as retail, coalesce(sum(qty * last_cost_paise),0) as cost,
@@ -189,6 +197,7 @@ export function getDashboard(db, now = new Date()) {
     collected_today: moneyByMethod(db, today, today),
     attention: {
       out_of_stock: stockAttention(db, 8),
+      low_stock: stockLow(db, 8),
       overdue_orders: { count: overdue.length, orders: overdue.slice(0, 8).map(slim) },
       ready_orders: { count: ready.length, orders: ready.slice(0, 8).map(slim) },
       customers_owing: { count: owing.length, top: owing.slice(0, 5).map((c) => ({ id: c.id, name: c.name, mobile: c.mobile, balance_paise: c.balance_paise })) },

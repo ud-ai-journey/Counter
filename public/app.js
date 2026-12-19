@@ -96,11 +96,11 @@ api('api/settings').then((s) => { settings = s; Theme.remember(s); Theme.apply(s
 // ---- shared item card
 const describe = (i) => [i.size, i.colour].filter(Boolean).join(' · ');
 function itemCard(i, extra = '') {
-  const stockText = i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold out') : `${i.qty} in stock`;
-  return `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
+  const stockText = i.qty <= 0 ? 'Sold out' : i.kind === 'piece' ? 'In stock' : `${i.qty} in stock`;
+  return `<div class="card s-${stockLevel(i)}"><div class="row"><div><strong>${esc(i.name)}</strong>
     <div class="muted">${esc(describe(i)) || '&nbsp;'}</div></div><div class="price">${rupees(i.price)}</div></div>
     <div class="row muted" style="margin-top:6px"><span><span class="tag">${i.kind === 'piece' ? 'Only one piece' : 'Many pieces'}</span> ${esc(i.barcode)}</span>
-    <span class="${i.qty > 0 ? 'good' : 'low'}">${stockText}</span></div>${extra}</div>`;
+    <span class="${{ out: 'pill-out', run: 'pill-run', ok: 'good' }[stockLevel(i)]}">${stockText}${stockLevel(i) === 'run' ? ' · running low' : ''}</span></div>${extra}</div>`;
 }
 
 // ================= BILL =================
@@ -183,8 +183,8 @@ $('nameQ').oninput = () => {
     try {
       const items = (await api('api/items?limit=8&q=' + encodeURIComponent(q))).items;
       $('nameResults')._items = items;
-      $('nameResults').innerHTML = items.map((i) => `<div class="card"><div class="row"><div style="min-width:0"><strong>${esc(i.name)}</strong>
-        <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${stockWord(i)}</div></div>
+      $('nameResults').innerHTML = items.map((i) => `<div class="card s-${stockLevel(i)}"><div class="row"><div style="min-width:0"><strong>${esc(i.name)}</strong>
+        <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${stockPill(i)}</div></div>
         ${i.kind === 'piece' && i.qty < 1 ? '<span class="low">Sold out</span>' : `<button class="ghost" data-nadd="${i.id}">Add</button>`}</div></div>`).join('') || '<p class="muted">No item matches. Try fewer words.</p>';
     } catch (err) { msg($('scanMsg'), esc(err.message)); }
   }, 250);
@@ -335,6 +335,9 @@ const picked = new Map();   // item id -> copies; ticks survive paging, searchin
 const STK_MAX = 400;
 let stk = { offset: 0, next: null, loading: false, gen: 0, shown: 0 };
 const fmtN = (n) => Number(n).toLocaleString('en-IN');
+// red = sold out, orange = down to the shop's own "tell me" number, nothing = fine. One pieces are never "low", only sold out.
+const stockLevel = (i) => (i.qty <= 0 ? 'out' : i.kind === 'variant' && i.qty <= (i.low_at ?? 3) ? 'run' : 'ok');
+const stockPill = (i) => `<span class="${{ out: 'pill-out', run: 'pill-run', ok: 'good' }[stockLevel(i)]}">${stockWord(i)}${stockLevel(i) === 'run' ? ' · running low' : ''}</span>`; // the colour always comes with the words
 const stockWord = (i) => (i.kind === 'piece' ? (i.qty > 0 ? 'In stock' : 'Sold out') : i.qty > 0 ? `${i.qty} in stock` : 'Sold out');
 const stkQuery = () => `q=${encodeURIComponent($('q').value.trim())}&category=${encodeURIComponent($('stCat').value)}&status=${$('stStatus').value}&sort=${$('stSort').value}`;
 
@@ -378,17 +381,20 @@ window.addEventListener('scroll', () => { if (!stk.loading && nearEnd()) loadMor
 
 function productCard(p) {
   const price = p.price_lo_paise === p.price_hi_paise ? rp(p.price_lo_paise) : `${rp(p.price_lo_paise)} – ${rp(p.price_hi_paise)}`;
-  const state = p.sold_out ? '<span class="low">Sold out</span>' : `<span class="good">${fmtN(p.qty)} in stock</span>${p.low_sizes ? ` · <span class="low">${p.low_sizes} running low</span>` : ''}`;
-  return `<div class="card" data-prod="${p.id}"><div class="row"><div style="min-width:0"><strong>${esc(p.name)}</strong>
+  // red beats orange: any size sold out makes the card red, a size running low makes it orange
+  const lvl = p.sold_out || p.sold_out_sizes ? 'out' : p.low_sizes ? 'run' : 'ok';
+  const state = p.sold_out ? '<span class="pill-out">Sold out</span>' : `<span class="${p.low_sizes ? 'run' : 'good'}">${fmtN(p.qty)} in stock</span>${p.low_sizes ? ` · <span class="pill-run">${p.low_sizes} running low</span>` : ''}${p.sold_out_sizes ? ` · <span class="pill-out">${p.sold_out_sizes} sold out</span>` : ''}`;
+  return `<div class="card s-${lvl}" data-prod="${p.id}"><div class="row"><div style="min-width:0"><strong>${esc(p.name)}</strong>
     <div class="muted">${esc(p.category || 'No category')}${p.style_code ? ' · ' + esc(p.style_code) : ''}</div></div><div class="price" style="text-align:right">${price}</div></div>
     <div class="row muted" style="margin-top:6px"><span>${p.has_piece && p.sizes === 1 ? 'One piece' : `${p.sizes} size${p.sizes === 1 ? '' : 's'}`}</span><span>${state}</span></div>
     <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" data-open="${p.id}">Show sizes</button>
+      <button class="ghost" data-admin data-lowat="${p.id}" data-cur="${p.low_at ?? 3}">Low-stock number: ${p.low_at ?? 3}</button>
       <button class="ghost" data-admin data-addsize="${p.id}" data-pname="${esc(p.name)}" data-style="${esc(p.style_code || '')}" data-piece="${p.has_piece ? 1 : 0}">+ Add a size</button></div>
     <div class="sizes" hidden></div></div>`;
 }
 function variantRow(i) {
-  return `<div class="var" ${i.match ? 'style="background:var(--accent-soft);border-radius:10px;padding:6px 8px"' : ''}><div class="row"><div><strong>${esc(describe(i)) || 'One item'}</strong>
-    <div class="muted">Barcode ${esc(i.barcode)}${i.sku ? ' · SKU ' + esc(i.sku) : ''}</div></div><div style="text-align:right"><div class="price" style="font-size:17px">${rupees(i.price)}</div><div class="${i.qty > 0 ? 'good' : 'low'}">${stockWord(i)}</div></div></div>
+  return `<div class="var s-${stockLevel(i)}" ${i.match ? 'style="background:var(--accent-soft);border-radius:10px;padding:6px 8px"' : ''}><div class="row"><div><strong>${esc(describe(i)) || 'One item'}</strong>
+    <div class="muted">Barcode ${esc(i.barcode)}${i.sku ? ' · SKU ' + esc(i.sku) : ''}</div></div><div style="text-align:right"><div class="price" style="font-size:17px">${rupees(i.price)}</div><div class="${{ out: 'pill-out', run: 'pill-run', ok: 'good' }[stockLevel(i)]}">${stockWord(i)}${stockLevel(i) === 'run' ? ' · running low' : ''}</div></div></div>
     <div class="row" data-admin style="margin-top:8px"><label style="margin:0;display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" style="width:22px;height:22px" data-pick="${i.id}" ${picked.has(i.id) ? 'checked' : ''}> Print label</label>
       <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}" aria-label="How many labels"></div>
     <div class="row" data-admin style="margin-top:6px;justify-content:flex-start;gap:8px;flex-wrap:wrap">
@@ -408,8 +414,8 @@ async function refreshCard(card) { // after a stock or price change: this produc
   const open = !card.querySelector('.sizes').hidden;
   const pid = card.dataset.prod;
   const fresh = await api(`api/stock/${pid}`);
-  const sum = fresh.items.reduce((a, i) => ({ qty: a.qty + Math.max(i.qty, 0), lo: Math.min(a.lo, i.price_paise), hi: Math.max(a.hi, i.price_paise), low: a.low + (i.kind === 'variant' && i.qty >= 1 && i.qty <= 3 ? 1 : 0) }), { qty: 0, lo: Infinity, hi: 0, low: 0 });
-  const p = { ...fresh.product, sizes: fresh.items.length, qty: sum.qty, price_lo_paise: sum.lo, price_hi_paise: sum.hi, low_sizes: sum.low, has_piece: fresh.items.some((i) => i.kind === 'piece'), sold_out: sum.qty <= 0 };
+  const sum = fresh.items.reduce((a, i) => ({ qty: a.qty + Math.max(i.qty, 0), lo: Math.min(a.lo, i.price_paise), hi: Math.max(a.hi, i.price_paise), low: a.low + (stockLevel(i) === 'run' ? 1 : 0), out: a.out + (i.qty <= 0 ? 1 : 0) }), { qty: 0, lo: Infinity, hi: 0, low: 0, out: 0 });
+  const p = { ...fresh.product, sizes: fresh.items.length, qty: sum.qty, price_lo_paise: sum.lo, price_hi_paise: sum.hi, low_sizes: sum.low, sold_out_sizes: sum.out, has_piece: fresh.items.some((i) => i.kind === 'piece'), sold_out: sum.qty <= 0 };
   const holder = document.createElement('div'); holder.innerHTML = productCard(p);
   card.replaceWith(holder.firstElementChild);
   if (open) openSizes(document.querySelector(`[data-prod="${pid}"]`));
@@ -450,6 +456,12 @@ $('list').onclick = async (e) => {
       if (next === null || next.trim() === '') return;
       if (!(Number(next) > 0)) return alert('Enter the price as a number, more than zero.');
       await api(`api/items/${d.price}/price`, { method: 'PUT', body: { price: next.trim() } }); return refreshCard(card);
+    }
+    if (d.lowat) { // the number this product turns orange at; sizes with this many or fewer (but not none) show "running low"
+      const next = prompt('Tell me when the quantity is down to (0 to 10000)?', d.cur);
+      if (next === null) return;
+      if (!/^\d{1,5}$/.test(next.trim()) || Number(next) > 10000) return alert('Enter a whole number from 0 to 10,000.');
+      await api(`api/products/${d.lowat}`, { method: 'PUT', body: { low_at: next.trim() } }); return refreshCard(card);
     }
     if (d.sku) {
       const next = prompt('SKU (your own code for this size and colour)?', d.cur);
@@ -494,7 +506,7 @@ async function startAdd() {
   if (addFresh) {
     addFresh = false;
     for (const id of ['pName', 'pHsn', 'pStyle', 'pSizes', 'pColours', 'samePrice', 'pCatNew']) $(id).value = '';
-    $('pGst').value = '5'; $('pCat').value = ''; $('pGstMode').hidden = true; $('newCatBox').hidden = true; $('pNoStock').checked = addNoStock; msg($('addMsg'), '');
+    $('pGst').value = '5'; $('pLow').value = '3'; $('pCat').value = ''; $('pGstMode').hidden = true; $('newCatBox').hidden = true; $('pNoStock').checked = addNoStock; msg($('addMsg'), '');
     styleEdited = false; hsnEdited = false; addRows = []; addRemoved = new Set();
     addKind = addTarget?.kind ?? 'variant';
     $('addTop').hidden = !!addTarget;
@@ -588,7 +600,7 @@ $('save').onclick = async () => {
     const made = addTarget
       ? await api(`api/products/${addTarget.product_id}/items`, { method: 'POST', body: { kind: addTarget.kind, no_stock: $('pNoStock').checked, variants } })
       : await api('api/products', { method: 'POST', body: { name: $('pName').value, category_id: /^\d+$/.test($('pCat').value) ? $('pCat').value : undefined, hsn: $('pHsn').value, ...($('pGstMode').hidden || $('pGstMode').value === 'fixed' ? { gst_rate: $('pGst').value } : { gst_mode: 'rule' }),
-        style_code: styleEdited && $('pStyle').value.trim() ? $('pStyle').value : undefined, kind: addKind, no_stock: $('pNoStock').checked, variants } });
+        style_code: styleEdited && $('pStyle').value.trim() ? $('pStyle').value : undefined, kind: addKind, low_at: $('pLow').value.trim(), no_stock: $('pNoStock').checked, variants } });
     for (const m of made) picked.set(m.id, Math.max(m.qty, 1)); // the new sizes are ticked for the print center
     addFresh = true; addTarget = null; addNoStock = false;
     showDone({ parent: 'stock', title: `${made[0].name} saved`, sub: `${made.length} ${made.length === 1 ? 'item' : 'items'}, each with its own barcode`,
@@ -785,8 +797,8 @@ $('bFind').oninput = () => {
     const q = $('bFind').value.trim();
     if (!q) { $('bResults').innerHTML = ''; return; }
     const items = (await api('api/items?limit=8&q=' + encodeURIComponent(q))).items;
-    $('bResults').innerHTML = items.map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
-      <div class="muted">${esc(describe(i))} · ${esc(i.barcode)}</div></div>
+    $('bResults').innerHTML = items.map((i) => `<div class="card s-${stockLevel(i)}"><div class="row"><div><strong>${esc(i.name)}</strong>
+      <div class="muted">${esc(describe(i))} · ${esc(i.barcode)} · ${stockPill(i)}</div></div>
       ${i.kind === 'piece' && i.qty > 0 ? '<span class="muted">Already in stock</span>' : `<button class="ghost" data-add="${i.id}">Add</button>`}</div></div>`).join('')
       || '<p class="muted">No match. Add it as a new product.</p>';
     $('bResults')._items = items;
@@ -1152,8 +1164,8 @@ $('rtFindNew').oninput = () => {
     if (!q) { $('rtNewResults').innerHTML = ''; return; }
     const items = (await api('api/items?limit=8&q=' + encodeURIComponent(q))).items;
     $('rtNewResults')._items = items;
-    $('rtNewResults').innerHTML = items.map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
-      <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold out') : i.qty + ' in stock'}</div></div>
+    $('rtNewResults').innerHTML = items.map((i) => `<div class="card s-${stockLevel(i)}"><div class="row"><div><strong>${esc(i.name)}</strong>
+      <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${stockPill(i)}</div></div>
       ${i.kind === 'piece' && i.qty < 1 ? '' : `<button class="ghost" data-xadd="${i.id}">Add</button>`}</div></div>`).join('') || '<p class="muted">No match.</p>';
   }, 200);
 };
@@ -1495,8 +1507,10 @@ async function loadHome() {
     ${a.overdue_orders.orders.slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px">${esc(o.order_no)} · ${esc(o.customer_name || 'Customer')} · ${late(o.due_date)} day${late(o.due_date) === 1 ? '' : 's'} late</div>`).join('')}</div>`);
   if (a.ready_orders.count) parts.push(`<div class="card att ready"><div class="row"><strong>${a.ready_orders.count} order${a.ready_orders.count === 1 ? '' : 's'} ready for pickup</strong><button class="ghost" data-go="orders">Open orders</button></div>
     ${a.ready_orders.orders.slice(0, 4).map((o) => `<div class="muted" style="margin-top:4px">${esc(o.order_no)} · ${esc(o.customer_name || 'Customer')}${o.balance_paise > 0 ? ' · balance ' + rp(o.balance_paise) : ''}</div>`).join('')}</div>`);
-  if (a.out_of_stock.count) parts.push(`<div class="card att stock"><div class="row"><strong class="low">${a.out_of_stock.count} item${a.out_of_stock.count === 1 ? '' : 's'} out of stock</strong><button class="ghost" data-go="stock">Open stock</button></div>
+  if (a.out_of_stock.count) parts.push(`<div class="card att stock out"><div class="row"><strong class="low">${a.out_of_stock.count} item${a.out_of_stock.count === 1 ? '' : 's'} out of stock</strong><button class="ghost" data-go="stock">Open stock</button></div>
     ${a.out_of_stock.items.slice(0, 4).map((i) => `<div class="muted" style="margin-top:4px">${esc(i.name)}${i.descr ? ' · ' + esc(i.descr) : ''}${i.qty < 0 ? ' · counted ' + i.qty : ''}</div>`).join('')}</div>`);
+  if (a.low_stock?.count) parts.push(`<div class="card att stock run"><div class="row"><strong class="run">${a.low_stock.count} size${a.low_stock.count === 1 ? '' : 's'} running low</strong><button class="ghost" data-go="stock" data-status="low">Open stock</button></div>
+    ${a.low_stock.items.slice(0, 4).map((i) => `<div class="muted" style="margin-top:4px">${esc(i.name)}${i.descr ? ' · ' + esc(i.descr) : ''} · ${i.qty} left</div>`).join('')}</div>`);
   if (a.customers_owing.count) parts.push(`<div class="card att dues"><div class="row"><strong>Customers owe ${rp(d.dues.customers_owe_paise)}</strong><button class="ghost" data-go="dues">Open dues</button></div>
     ${a.customers_owing.top.slice(0, 3).map((c) => `<div class="row muted" style="margin-top:4px"><span>${esc(c.name || c.mobile)}</span><span>${rp(c.balance_paise)}</span></div>`).join('')}</div>`);
   if (d.dues.owed_to_suppliers_paise > 0) parts.push(`<div class="card att dues"><div class="row"><strong>You owe suppliers ${rp(d.dues.owed_to_suppliers_paise)}</strong><button class="ghost" data-go="dues-suppliers">Open</button></div></div>`);
@@ -1520,6 +1534,7 @@ $('hmReports').onclick = () => show('reports');
 $('hmAttention').onclick = (e) => {
   const go = e.target.dataset.go;
   if (!go) return;
+  if (go === 'stock') $('stStatus').value = e.target.dataset.status || 'out'; // the red line opens sold out, the orange one opens running low
   if (go === 'dues-suppliers') { show('dues'); pane('sup'); } else show(go);
 };
 

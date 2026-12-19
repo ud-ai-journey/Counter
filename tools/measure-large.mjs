@@ -22,7 +22,9 @@ export async function measure(call, { itemCount = 0 } = {}) {
   await probe('Stock: search "blue kurti M"', '/api/stock?q=blue%20kurti%20m');
   await probe('Stock: search a barcode', '/api/stock?q=10000500');
   await probe('Stock: search finds nothing', '/api/stock?q=zzzzqq');
+  await probe('Stock: running low only', '/api/stock?status=low');
   await probe('Stock: sold out only', '/api/stock?status=out');
+  await probe('Bill by name: running low only', '/api/items?status=low&limit=8');
   await probe('Stock: lowest first', '/api/stock?sort=lowest');
   await probe('Stock: open one product', '/api/stock/5');
   await probe('Bill by name: "cotton kurti"', '/api/items?q=cotton%20kurti&limit=8');

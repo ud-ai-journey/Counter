@@ -24,8 +24,10 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 const { Bad } = billing;
 
+// "Tell me when it is down to ...": a whole number from 0 to 10,000; empty means 3, as before.
+const cleanLow = (v) => { if (v === undefined || v === null || v === '') return 3; if (typeof v !== 'number' && !(typeof v === 'string' && /^\s*\d{1,6}\s*$/.test(v))) throw new Bad('The low-stock number must be a whole number, 0 to 10,000'); const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 10000) throw new Bad('The low-stock number must be a whole number, 0 to 10,000'); return n; };
 const itemSelect = `select i.id, i.kind, i.size, i.colour, i.price_paise, i.price_paise / 100.0 as price, i.qty, i.barcode, i.sku, i.last_cost_paise, i.active,
-  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate, p.gst_mode
+  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate, p.gst_mode, p.low_at
   from items i join products p on p.id = i.product_id`;
 
 export const LABEL_MAX = 1000;
@@ -106,8 +108,8 @@ export function createApi(db) {
         if (!style) style = catalog.suggestStyleCode(db, cat?.prefix || 'ITM');
         // With no fixed rate typed, and price steps set up for this category (or the shop), the steps decide; otherwise the product keeps one fixed rate, as before.
         const useRule = body.gst_mode === 'rule' || (body.gst_mode === undefined && body.gst_rate === undefined && !!taxes.ruleFor(db, cat?.id));
-        const pid = Number(db.prepare('insert into products (name, category, category_id, hsn, gst_rate, style_code, gst_mode) values (?,?,?,?,?,?,?)')
-          .run(name, cat?.name ?? '', cat?.id ?? null, hsn, gst, style, useRule ? 'rule' : 'fixed').lastInsertRowid);
+        const pid = Number(db.prepare('insert into products (name, category, category_id, hsn, gst_rate, style_code, gst_mode, low_at) values (?,?,?,?,?,?,?,?)')
+          .run(name, cat?.name ?? '', cat?.id ?? null, hsn, gst, style, useRule ? 'rule' : 'fixed', cleanLow(body.low_at)).lastInsertRowid);
         return this.makeItems(pid, style, kind, variants, body.no_stock === true).map((id) => db.prepare(`${itemSelect} where i.id = ?`).get(id));
       });
     },
@@ -125,7 +127,8 @@ export function createApi(db) {
       const p = db.prepare('select * from products where id = ?').get(id);
       if (!p) throw new Bad('Product not found');
       return tx(db, () => {
-        let { name, category, category_id, hsn, style_code, gst_rate, gst_mode } = p;
+        let { name, category, category_id, hsn, style_code, gst_rate, gst_mode, low_at } = p;
+        if (body.low_at !== undefined) low_at = cleanLow(body.low_at);
         if (body.gst_mode !== undefined) { if (!['fixed', 'rule'].includes(body.gst_mode)) throw new Bad('GST can be fixed or by price steps'); gst_mode = body.gst_mode; }
         if (body.gst_rate !== undefined) gst_rate = num(body.gst_rate, 'GST rate');
         if (body.name !== undefined) { name = String(body.name).trim(); if (!name) throw new Bad('Product name is required'); }
@@ -135,9 +138,9 @@ export function createApi(db) {
           style_code = catalog.cleanStyleCode(body.style_code) || p.style_code;
           if (style_code !== p.style_code && db.prepare('select 1 from products where style_code = ? and id != ?').get(style_code, id)) throw new Bad(`The style code ${style_code} is already used`);
         }
-        db.prepare('update products set name = ?, category = ?, category_id = ?, hsn = ?, style_code = ?, gst_rate = ?, gst_mode = ? where id = ?').run(name, category, category_id, hsn, style_code, gst_rate, gst_mode, id);
+        db.prepare('update products set name = ?, category = ?, category_id = ?, hsn = ?, style_code = ?, gst_rate = ?, gst_mode = ?, low_at = ? where id = ?').run(name, category, category_id, hsn, style_code, gst_rate, gst_mode, low_at, id);
         catalog.refreshSearch(db, 'product_id = ?', id);
-        return db.prepare('select id, name, category, category_id, hsn, gst_rate, gst_mode, style_code from products where id = ?').get(id);
+        return db.prepare('select id, name, category, category_id, hsn, gst_rate, gst_mode, style_code, low_at from products where id = ?').get(id);
       });
     },
 

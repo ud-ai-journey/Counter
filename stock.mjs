@@ -4,11 +4,11 @@ import { Bad } from './billing.mjs';
 
 export const PAGE = 40;          // rows in a page on the phone
 export const MAX_PAGE = 100;     // the most any caller can ask for in one go
-export const LOW_STOCK = 3;      // a size with this many left or fewer is "low" (pieces that are one of a kind are never "low")
+export const LOW_STOCK = 3;      // the number a product starts with (products.low_at); a size with that many left or fewer is "low" (one-of-a-kind pieces are never "low")
 export const LABEL_PICK_CAP = 300; // "select all" for labels stops here
 
 const itemColumns = `i.id, i.kind, i.size, i.colour, i.price_paise, i.price_paise / 100.0 as price, i.qty, i.barcode, i.sku, i.last_cost_paise, i.active,
-  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate`;
+  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate, p.low_at`;
 export const STATUSES = ['all', 'in', 'low', 'out'];
 
 // "blue kurti M" -> words. A word of 3 or more letters is looked up in the trigram index (it can sit in the middle of a name, a barcode or a SKU).
@@ -34,7 +34,7 @@ function itemMatch(q) {
 
 const statusSql = (status) => {
   if (status === 'in') return 'i.qty > 0';
-  if (status === 'low') return `i.kind = 'variant' and i.qty between 1 and ${LOW_STOCK}`;
+  if (status === 'low') return `i.kind = 'variant' and i.qty >= 1 and i.qty <= p.low_at`;
   if (status === 'out') return 'i.qty <= 0';
   return '';
 };
@@ -100,14 +100,14 @@ export function listStock(db, opts = {}) {
   const from = needsTotals
     ? `products p left join (select product_id, sum(case when qty > 0 then qty else 0 end) as qty, min(price_paise) as lo from items where active = 1 group by product_id) a on a.product_id = p.id`
     : 'products p';
-  const page = db.prepare(`select p.id, p.name, p.category, p.category_id, p.style_code from ${from} ${where.length ? 'where ' + where.join(' and ') : ''} order by ${order} limit ? offset ?`).all(...args, o.limit + 1, o.offset);
+  const page = db.prepare(`select p.id, p.name, p.category, p.category_id, p.style_code, p.low_at from ${from} ${where.length ? 'where ' + where.join(' and ') : ''} order by ${order} limit ? offset ?`).all(...args, o.limit + 1, o.offset);
   const rows = page.slice(0, o.limit);
   const sums = new Map();
   if (rows.length) {
     const ids = rows.map((r) => r.id);
     for (const a of db.prepare(`select product_id, count(*) as sizes, sum(case when qty > 0 then qty else 0 end) as qty, min(price_paise) as lo, max(price_paise) as hi,
         sum(case when qty <= 0 then 1 else 0 end) as sold_out, sum(case when ${statusSql('low')} then 1 else 0 end) as low, max(case when kind = 'piece' then 1 else 0 end) as has_piece
-      from items i where i.active = 1 and i.product_id in (${ids.map(() => '?').join(',')}) group by i.product_id`).all(...ids)) sums.set(a.product_id, a);
+      from items i join products p on p.id = i.product_id where i.active = 1 and i.product_id in (${ids.map(() => '?').join(',')}) group by i.product_id`).all(...ids)) sums.set(a.product_id, a);
   }
   const products = rows.map((r) => {
     const a = sums.get(r.id) ?? { sizes: 0, qty: 0, lo: 0, hi: 0, sold_out: 0, low: 0, has_piece: 0 };
@@ -118,7 +118,7 @@ export function listStock(db, opts = {}) {
 
 // The sizes and colours of one product. With typed words, the ones that match come first and are marked, so a search for a barcode lands on its size.
 export function productItems(db, productId, q = '') {
-  const p = db.prepare('select id, name, category, category_id, style_code, hsn, gst_rate from products where id = ?').get(productId);
+  const p = db.prepare('select id, name, category, category_id, style_code, hsn, gst_rate, low_at from products where id = ?').get(productId);
   if (!p) throw new Bad('Product not found');
   const items = db.prepare(`select ${itemColumns} from items i join products p on p.id = i.product_id where i.product_id = ? and i.active = 1 order by i.id limit 400`).all(productId);
   const m = itemMatch(q);

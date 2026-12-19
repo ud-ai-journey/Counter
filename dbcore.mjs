@@ -344,6 +344,7 @@ export function migrate(db) {
   addColumn('products', 'import_batch_id', 'integer');                   // which import made it (empty for products added by hand)
   addColumn('items', 'import_batch_id', 'integer');
   addColumn('items', 'labels_printed_at', 'text');                        // when a label was last printed, so "only items with no label yet" is one tick
+  addColumn('products', 'low_at', 'integer not null default 3');          // tell the shop when a size is down to this many (or fewer); 3 is what every product used before
   addColumn('products', 'gst_mode', "text not null default 'fixed'");     // 'fixed': the product's own rate (all existing products). 'rule': the price steps decide.
   // Each kind of work starts at the one rate and SAC code the shop already used for all work, so no order or invoice changes.
   const st = Object.fromEntries(db.prepare("select key, value from settings where key in ('service_gst_rate', 'service_hsn')").all().map((r) => [r.key, r.value]));
