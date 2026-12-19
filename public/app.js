@@ -386,7 +386,7 @@ function productCard(p) {
   const state = p.sold_out ? '<span class="pill-out">Sold out</span>' : `<span class="${p.low_sizes ? 'run' : 'good'}">${fmtN(p.qty)} in stock</span>${p.low_sizes ? ` · <span class="pill-run">${p.low_sizes} running low</span>` : ''}${p.sold_out_sizes ? ` · <span class="pill-out">${p.sold_out_sizes} sold out</span>` : ''}`;
   return `<div class="card s-${lvl}" data-prod="${p.id}"><div class="row"><div style="min-width:0"><strong>${esc(p.name)}</strong>
     <div class="muted">${esc(p.category || 'No category')}${p.style_code ? ' · ' + esc(p.style_code) : ''}</div></div><div class="price" style="text-align:right">${price}</div></div>
-    <div class="row muted" style="margin-top:6px"><span>${p.has_piece && p.sizes === 1 ? 'One piece' : `${p.sizes} size${p.sizes === 1 ? '' : 's'}`}</span><span>${state}</span></div>
+    <div class="row muted" style="margin-top:6px"><span style="white-space:nowrap">${p.has_piece && p.sizes === 1 ? 'One piece' : `${p.sizes} size${p.sizes === 1 ? '' : 's'}`}</span><span>${state}</span></div>
     <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" data-open="${p.id}">Show sizes</button>
       <button class="ghost" data-admin data-lowat="${p.id}" data-cur="${p.low_at ?? 3}">Low-stock number: ${p.low_at ?? 3}</button>
       <button class="ghost" data-admin data-addsize="${p.id}" data-pname="${esc(p.name)}" data-style="${esc(p.style_code || '')}" data-piece="${p.has_piece ? 1 : 0}">+ Add a size</button></div>
