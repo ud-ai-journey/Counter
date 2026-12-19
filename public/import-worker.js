@@ -7,7 +7,12 @@ const say = (m) => postMessage(m);
 onmessage = async (e) => {
   const m = e.data;
   try {
-    if (m.type === 'read') {
+    if (m.type === 'table') { // just open the file (for "update from Excel"): the main page matches rows itself
+      const name = String(m.name || '');
+      if (/\.csv$/i.test(name)) table = X.parseCsv(new TextDecoder('utf-8').decode(new Uint8Array(m.buffer)));
+      else { const book = X.read(new Uint8Array(m.buffer)); const sheet = book.names.find((n) => n.toLowerCase() === 'stock') ?? book.names[0]; if (!sheet) throw new Error('That file has no sheets.'); table = book.sheets[sheet]; }
+      say({ type: 'table', table });
+    } else if (m.type === 'read') {
       const t0 = performance.now();
       say({ type: 'progress', text: 'Opening the file…' });
       const name = String(m.name || '');

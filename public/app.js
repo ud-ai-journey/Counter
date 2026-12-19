@@ -2167,3 +2167,61 @@ function showScanTest() {
 }
 $('stClear').onclick = () => { stEvents = []; clearTimeout(stTimer); $('stResult').innerHTML = '<div class="muted">Waiting for a scan…</div>'; };
 $('openScanTest').onclick = () => show('scantest');
+
+
+// ---- export stock to Excel, and update prices and stock from the edited sheet
+$('imExport').onclick = async () => {
+  try {
+    imSay('Collecting your stock…', true);
+    const cats = (await api('api/categories')).filter((c) => c.active).map((c) => c.name), rows = [TilloImport.HEADERS]; let after = 0;
+    for (;;) {
+      const r = await api(`api/export/items?after=${after}`);
+      for (const i of r.rows) rows.push([i.style_code ?? '', i.name, i.category, i.kind === 'piece' ? 'One piece' : 'Many', i.size, i.colour, i.price_paise / 100, '', i.gst_rate, i.hsn, i.last_cost_paise ? i.last_cost_paise / 100 : '', i.qty, i.barcode, i.sku ?? '']);
+      if (r.next === null) break; after = r.next; imSay(`Collecting your stock… ${fmtN(rows.length - 1)}`, true);
+    }
+    const sheets = TilloTemplate.build(cats); sheets[0].rows = rows; sheets[0].lists.forEach((l) => { l.to = rows.length + 1; });
+    downloadBytes(TilloXlsx.write(sheets), `tillo-stock-${new Date().toLocaleDateString('en-CA')}.xlsx`, XLSX_TYPE);
+    imSay(`Saved ${fmtN(rows.length - 1)} rows. Change prices (Price with GST) or counts (Opening stock) and bring the file back with "Update prices and stock from Excel". Do not change the Barcode or SKU columns: they are how rows are matched.`, true);
+  } catch (e) { imSay(esc(e.message)); }
+};
+$('imUpdateFile').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  imSay(''); $('imStart').hidden = true; $('imWork').hidden = false; $('imWork').innerHTML = '<div class="card"><strong id="imProg">Opening the file…</strong></div>';
+  startWorker(); const worker = imWorker, buffer = await file.arrayBuffer();
+  worker.onmessage = async (m) => {
+    const d = m.data;
+    if (d.type === 'error') { imSay(esc(d.message)); loadImport(); return; }
+    if (d.type !== 'table') return;
+    try { await previewUpdate(file, d.table); } catch (err) { imSay(esc(err.message)); loadImport(); }
+  };
+  worker.postMessage({ type: 'table', name: file.name, buffer }, [buffer]);
+};
+async function previewUpdate(file, table) {
+  const { map } = TilloImport.mapHeader(table[0] ?? []);
+  if (map.barcode === undefined && map.sku === undefined) throw new Error('This sheet has no Barcode or SKU column, so rows cannot be matched. Use the sheet from "Export stock to Excel".');
+  if (map.price === undefined && map.qty === undefined) throw new Error('This sheet has neither "Price with GST" nor "Opening stock" to update.');
+  const get = (row, k) => (map[k] === undefined ? '' : row[map[k]] ?? '');
+  const rows = [], bad = [];
+  for (let i = 1; i < table.length; i++) {
+    const c = table[i] ?? []; if (!c.some((x) => TilloImport.norm(x) !== '')) continue;
+    const p = TilloImport.parseMoney(get(c, 'price')), q = (() => { const t = TilloImport.norm(get(c, 'qty')).replace(/,/g, ''); return t === '' ? { n: null } : /^-?\d+(\.0+)?$/.test(t) ? { n: Math.trunc(Number(t)) } : { error: `"${t}" is not a whole number` }; })();
+    if (p.error || q.error) { bad.push({ n: i + 1, status: 'error', why: p.error ? `Price: ${p.error}` : `Stock: ${q.error}` }); continue; }
+    rows.push({ n: i + 1, barcode: TilloImport.norm(get(c, 'barcode')).replace(/\.0+$/, ''), sku: TilloImport.norm(get(c, 'sku')).toUpperCase(), price_paise: map.price === undefined ? null : p.paise, qty: map.qty === undefined ? null : q.n });
+  }
+  const results = [...bad];
+  for (let i = 0; i < rows.length; i += 500) { $('imProg') && ($('imProg').textContent = `Comparing with your shop… ${fmtN(Math.min(i + 500, rows.length))} of ${fmtN(rows.length)}`); results.push(...await api('api/update/preview', { method: 'POST', body: { rows: rows.slice(i, i + 500) } })); }
+  const changes = results.filter((r) => r.status === 'change'), unmatched = results.filter((r) => r.status === 'unmatched'), errors = results.filter((r) => r.status === 'error');
+  const nPrice = changes.filter((r) => r.changes.some((c) => c.field === 'price')).length, nStock = changes.filter((r) => r.changes.some((c) => c.field === 'stock')).length;
+  const line = (r) => `<div class="row" style="align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><span class="muted" style="flex:none;min-width:76px">Row ${fmtN(r.n)}</span><span style="text-align:left;flex:1;min-width:0;overflow-wrap:anywhere"><strong>${esc(r.item || '')}</strong> ${r.changes ? r.changes.map((c) => c.field === 'price' ? `Price ${rp(c.from)} to ${rp(c.to)}` : `Stock ${c.from} to ${c.to}`).join(' · ') : `<span class="low">${esc(r.why)}</span>`}</span></div>`;
+  $('imWork').innerHTML = `<div class="card hero"><div class="muted">${esc(file.name)}</div><div class="big">${fmtN(changes.length)} items will change</div><div class="muted">${fmtN(nPrice)} prices · ${fmtN(nStock)} stock counts · ${fmtN(results.filter((r) => r.status === 'same').length)} unchanged</div></div>
+    ${changes.length ? `<div class="card">${changes.slice(0, 40).map(line).join('')}${changes.length > 40 ? `<div class="muted" style="padding-top:6px">…and ${fmtN(changes.length - 40)} more</div>` : ''}</div>` : '<div class="msg ok">Nothing is different from what is in the shop.</div>'}
+    ${unmatched.length + errors.length ? `<h2 style="font-size:19px;color:var(--bad)">${fmtN(unmatched.length + errors.length)} rows cannot be used</h2><div class="card">${[...unmatched, ...errors].slice(0, 30).map(line).join('')}</div>` : ''}
+    ${changes.length ? '<button class="primary cta" id="upGo">Save these changes</button>' : ''}<button class="ghost" id="upCancel" style="width:100%;margin-top:10px">Cancel</button>`;
+  $('upCancel').onclick = () => loadImport();
+  $('upGo') && ($('upGo').onclick = async () => {
+    $('upGo').disabled = true; let prices = 0, stock = 0; const todo = rows.filter((r) => changes.some((c) => c.n === r.n));
+    try { for (let i = 0; i < todo.length; i += 200) { const r = await api('api/update/apply', { method: 'POST', body: { rows: todo.slice(i, i + 200) } }); prices += r.prices; stock += r.stock; $('upGo').textContent = `Saving… ${fmtN(Math.min(i + 200, todo.length))} of ${fmtN(todo.length)}`; }
+      await loadImport(); imSay(`Done: ${fmtN(prices)} prices and ${fmtN(stock)} stock counts changed. Price changes are in the Activity log.`, true); }
+    catch (err) { imSay(esc(err.message)); $('upGo').disabled = false; }
+  });
+}

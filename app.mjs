@@ -11,6 +11,7 @@ import * as stock from './stock.mjs';
 import * as taxes from './taxes.mjs';
 import * as receipts from './receipts.mjs';
 import * as imports from './import.mjs';
+import * as updates from './update.mjs';
 import './public/barcode.js';
 import './public/labelengine.js';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
@@ -362,6 +363,8 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/import\/(\d+)\/finish$/, 'admin', async (c) => imports.finishBatch(db, id(c.m), (await c.body()).status), (c, r) => `Import #${r.id} ${r.status}: ${r.products} products, ${r.items} items, ${r.skipped} skipped`],
     ['POST', /^\/api\/import\/(\d+)\/resume$/, 'admin', (c) => imports.resumeBatch(db, id(c.m)), (c, r) => `Resumed import #${r.id} at ${r.rows_done} of ${r.rows_total}`],
     ['POST', /^\/api\/import\/(\d+)\/undo$/, 'admin', async (c) => imports.undoStep(db, id(c.m)), (c, r) => (r.done ? `Undid import #${id(c.m)}` : '')],
+    ['POST', /^\/api\/update\/preview$/, 'admin', async (c) => updates.previewRows(db, (await c.body()).rows)],
+    ['POST', /^\/api\/update\/apply$/, 'admin', async (c) => updates.applyRows(db, (await c.body()).rows), (c, r) => (r.prices || r.stock ? `Excel update: ${r.prices} price${r.prices === 1 ? '' : 's'} and ${r.stock} stock count${r.stock === 1 ? '' : 's'} changed` : '')],
     ['GET', /^\/api\/print\/config$/, 'user', () => printConfig(db)],
     ['PUT', /^\/api\/print\/config$/, 'admin', async (c) => { const clean = globalThis.TilloLabels.cleanConfig(await c.body()); db.prepare("insert into settings (key, value) values ('print_config', ?) on conflict(key) do update set value = excluded.value").run(JSON.stringify(clean)); return clean; }, () => 'Printer and label settings saved'],
     ['POST', /^\/api\/labels\/printed$/, 'admin', async (c) => { const ids = ((await c.body()).ids ?? []).map(Number).filter(Number.isInteger).slice(0, 1000); db.prepare("update items set labels_printed_at = datetime('now') where id in (select value from json_each(?))").run(JSON.stringify(ids)); return { marked: ids.length }; }],

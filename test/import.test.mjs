@@ -243,3 +243,29 @@ test('the barcode list for an import or for any stock filter: the same columns, 
   db.prepare("update items set labels_printed_at = datetime('now') where size = 'M'").run();
   assert.equal(imp.exportPage(db, { unprinted: '1' }).rows.length, 2);
 });
+
+import * as upd from '../update.mjs';
+test('updating by Excel: matched by barcode, then SKU; the preview says what changes; nothing is created; sending twice changes nothing more; stock changes are movements', () => {
+  const { db } = shop();
+  run(db, [R({ name: 'Cotton kurti', category: 'Kurti', size: 'M', price: '999', qty: '12', sku: 'KUR-M' }), R({ name: 'Cotton kurti', category: 'Kurti', size: 'L', price: '1199', qty: '3', barcode: 'OWN00002' }), R({ name: 'Saree', category: 'Saree', type: 'One piece', price: '5000' })]);
+  const items = db.prepare('select id, barcode, sku from items order by id').all();
+  const rows = [{ n: 2, barcode: items[0].barcode, price_paise: 104900, qty: 15 },                 // price and stock both change
+    { n: 3, sku: items[1].sku.toLowerCase(), price_paise: 119900, qty: null },                    // SKU match (any case), nothing different
+    { n: 4, barcode: 'OWN00002', price_paise: null, qty: 0 },                                      // stock only
+    { n: 5, barcode: 'NOPE0001', price_paise: 1, qty: 1 },                                         // matches nothing
+    { n: 6, barcode: items[2].barcode, qty: 2 },                                                   // a one-piece item cannot hold 2
+    { n: 7, barcode: items[0].barcode, price_paise: 0 },                                           // price zero
+    { n: 8, price_paise: 5 }];                                                                     // no way to match
+  const p = upd.previewRows(db, rows);
+  assert.deepEqual(p.map((r) => r.status), ['change', 'same', 'change', 'unmatched', 'error', 'error', 'unmatched']);
+  assert.deepEqual(p[0].changes, [{ field: 'price', from: 99900, to: 104900 }, { field: 'stock', from: 12, to: 15 }]);
+  assert.match(p[3].why, /never added here/); assert.match(p[4].why, /only be 0 or 1/); assert.match(p[6].why, /no barcode or SKU/);
+  assert.equal(db.prepare('select price_paise from items where id = ?').get(items[0].id).price_paise, 99900, 'a preview changes nothing');
+  const a = upd.applyRows(db, rows);
+  assert.deepEqual([a.prices, a.stock, a.unmatched, a.errors], [1, 2, 2, 2]);
+  assert.deepEqual(db.prepare('select price_paise, qty from items where id in (?, ?) order by id').all(items[0].id, items[1].id).map((r) => [r.price_paise, r.qty]), [[104900, 15], [119900, 0]]);
+  assert.deepEqual(db.prepare('select delta, reason from stock_moves order by id').all().map((m) => [m.delta, m.reason]), [[3, 'Excel update'], [-3, 'Excel update']]);
+  const again = upd.applyRows(db, rows); assert.deepEqual([again.prices, again.stock], [0, 0]); assert.equal(db.prepare('select count(*) as n from stock_moves').get().n, 2);
+  assert.equal(db.prepare('select count(*) as n from items').get().n, 3, 'no items were created');
+  assert.throws(() => upd.previewRows(db, Array(501).fill({})), /at most 500/);
+});

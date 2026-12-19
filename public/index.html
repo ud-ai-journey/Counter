@@ -592,6 +592,10 @@
       <a class="ghost" href="tillo-stock-template.csv" download>Download the template (CSV)</a>
       <label class="ghost" style="display:block;text-align:center;padding:14px;border-radius:14px;cursor:pointer;margin-top:12px;font-weight:700">Choose your Excel or CSV file<input id="imFile" type="file" accept=".xlsx,.csv,text/csv" hidden></label>
       <div id="imPaused"></div>
+      <h2 style="font-size:19px;margin-top:22px">Change prices and stock in Excel</h2>
+      <p class="muted" style="margin-top:0">Download your stock as a sheet, change prices or counts, and bring it back. You see every change before it is saved, and nothing new is created.</p>
+      <button class="ghost" id="imExport" type="button" style="width:100%">Export stock to Excel</button>
+      <label class="ghost" style="display:block;text-align:center;padding:12px;border-radius:14px;cursor:pointer;margin-top:10px;font-weight:700">Update prices and stock from Excel<input id="imUpdateFile" type="file" accept=".xlsx,.csv,text/csv" hidden></label>
       <h2 style="font-size:19px;margin-top:22px">Your Cloudflare plan</h2>
       <p class="muted" style="margin-top:0">The Free plan allows 100,000 database writes a day, so a big import is spread over days. On the Paid plan there is no daily limit for this.</p>
       <select id="imPlan" aria-label="My Cloudflare plan"><option value="free">Free</option><option value="paid">Paid (Workers Paid)</option></select>

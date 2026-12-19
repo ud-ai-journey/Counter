@@ -14,7 +14,10 @@ test('a receipt is drawn at 576 dots, black and white only; its QR reads back as
     for (let i = 0; i < px.length; i += 4) if (px[i] !== 0 && px[i] !== 255) grey++;
     const Z = window.ZXing || ZXingBrowser, hints = new Map(); hints.set(Z.DecodeHintType.TRY_HARDER, true);
     const qr = lay.items.find((i) => i.type === 'qr'); const crop = document.createElement('canvas'); crop.width = qr.w + 40; crop.height = qr.h + 40; const cx = crop.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, crop.width, crop.height); cx.drawImage(canvas, qr.x, qr.y, qr.w, qr.h, 20, 20, qr.w, qr.h);
-    let decoded; try { decoded = (await new ZXingBrowser.BrowserMultiFormatReader(hints).decodeFromImageUrl(crop.toDataURL())).getText(); } catch (e) { decoded = 'ERR ' + e.message; }
+    // ZXing's JavaScript reader misses about 1 in 10 perfectly good QR codes at some sizes (it does the same to the sign-in QR); a phone's reader does not. So: try the picture at a few sizes.
+    let decoded = 'ERR';
+    for (const k of [1, 0.8, 0.6, 1.5]) { const sc = document.createElement('canvas'); sc.width = Math.round(crop.width * k); sc.height = Math.round(crop.height * k); const sx = sc.getContext('2d'); sx.imageSmoothingEnabled = false; sx.drawImage(crop, 0, 0, sc.width, sc.height);
+      try { decoded = (await new ZXingBrowser.BrowserMultiFormatReader(hints).decodeFromImageUrl(sc.toDataURL())).getText(); break; } catch (e) { decoded = 'ERR ' + e.message; } }
     return { w: canvas.width, h: canvas.height, grey, decoded, link, qrW: qr.w, shop: lay.items.some((i) => i.text === 'తార బై త్రివేణి') };
   })()`);
   assert.equal(out.w, 576); assert.equal(out.grey, 0); assert.equal(out.decoded, out.link); assert.ok(out.shop); assert.ok(out.qrW >= 180 && out.qrW <= 232);

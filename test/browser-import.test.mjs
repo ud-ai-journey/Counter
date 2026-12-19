@@ -74,3 +74,21 @@ test('an import that is stopped part-way can be resumed with the same file and e
   assert.equal(s.db.prepare('select count(distinct barcode) as n from items').get().n, 701);
   await page.close();
 });
+
+test('update prices and stock from an edited sheet: the preview lists each change, unmatched rows are named, saving changes only those', { skip }, async () => {
+  const s = await boot();
+  const [m, l] = (await s.call('POST', '/api/products', { name: 'Cotton kurti', category: 'Kurti', variants: [{ size: 'M', price: 999, qty: 5 }, { size: 'L', price: 1199, qty: 3 }] })).data;
+  const page = await openApp(s, s.ownerCookie);
+  await page.eval(`show('import')`); await page.waitFor(`document.getElementById('imPlan').value`, 'screen');
+  const table = [I.HEADERS, R({ name: 'x', price: '1,049', qty: '8', barcode: m.barcode }), R({ name: 'x', price: '1199', qty: '3', barcode: l.barcode }), R({ name: 'x', price: '5', barcode: 'GHOST123' })];
+  await page.eval(`$('imStart').hidden = true; $('imWork').hidden = false; previewUpdate({ name: 'edited.xlsx' }, ${JSON.stringify(table)})`);
+  await page.waitFor(`document.getElementById('upGo')`, 'the preview');
+  const text = await page.eval(`document.getElementById('imWork').innerText`);
+  assert.match(text, /1 items will change/); assert.match(text, /Row 2.*Cotton kurti M.*Price ₹999 to ₹1,049.*Stock 5 to 8/s); assert.match(text, /Row 4.*Nothing in your shop has the barcode GHOST123/s);
+  assert.equal(s.db.prepare('select price_paise from items where id = ?').get(m.id).price_paise, 99900, 'the preview saved nothing');
+  await page.eval(`document.getElementById('upGo').click()`);
+  await page.waitFor(`/Done: 1 prices and 1 stock counts changed/.test(document.getElementById('imMsg').innerText)`, 'saving');
+  assert.deepEqual({ ...s.db.prepare('select price_paise, qty from items where id = ?').get(m.id) }, { price_paise: 104900, qty: 8 });
+  assert.equal(s.db.prepare("select count(*) as n from audit_log where detail like 'Excel update%'").get().n, 1);
+  await page.close();
+});
