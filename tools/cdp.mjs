@@ -49,6 +49,8 @@ export class Page {
   viewport(width, height) { return this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true }); }
   // Pretend the app was started from the home screen (no browser bar), as an installed app is.
   standalone() { return this.send('Emulation.setEmulatedMedia', { features: [{ name: 'display-mode', value: 'standalone' }] }); }
+  // choose a file in a file box, as if the person had picked it
+  async setFiles(selector, files) { const { root } = await this.send('DOM.getDocument'); const { nodeId } = await this.send('DOM.querySelector', { nodeId: root.nodeId, selector }); await this.send('DOM.setFileInputFiles', { nodeId, files }); }
   cookie(name, value, url) { return this.send('Network.setCookie', { name, value, url }); }
   async goto(url) { const loaded = this.once('Page.loadEventFired'); await this.send('Page.navigate', { url }); await loaded; }
   once(event) { return new Promise((res) => { const prev = this.ws.onmessage; this.ws.onmessage = (m) => { prev(m); const d = JSON.parse(m.data); if (d.method === event) { this.ws.onmessage = prev; res(d.params); } }; }); }

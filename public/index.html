@@ -482,7 +482,7 @@
     </div>
     <div class="card" id="secCard"></div>
     <div data-admin>
-    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button><button class="ghost" id="openTax">Tax and prices</button></div>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button><button class="ghost" id="openTax">Tax and prices</button><button class="ghost" id="openImport">Import from Excel</button></div>
     <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
     <h2 style="margin-top:24px">Shop details</h2>
     <p class="muted">These appear on every invoice.</p>
@@ -575,6 +575,25 @@
     <button class="ghost" id="rcClose" type="button" style="width:100%;margin-top:10px">Close</button>
   </section>
 
+  <section id="import" hidden>
+    <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
+    <h2>Import from Excel</h2>
+    <div id="imMsg"></div>
+    <div id="imStart">
+      <p class="muted" style="margin-top:0">Bring in your whole stock from a spreadsheet: one row for each size and colour. Tillo checks the file first and shows every problem before anything is saved.</p>
+      <button class="ghost" id="imTemplate" type="button" style="width:100%">Download the template (Excel)</button>
+      <a class="ghost" href="tillo-stock-template.csv" download>Download the template (CSV)</a>
+      <label class="ghost" style="display:block;text-align:center;padding:14px;border-radius:14px;cursor:pointer;margin-top:12px;font-weight:700">Choose your Excel or CSV file<input id="imFile" type="file" accept=".xlsx,.csv,text/csv" hidden></label>
+      <div id="imPaused"></div>
+      <h2 style="font-size:19px;margin-top:22px">Your Cloudflare plan</h2>
+      <p class="muted" style="margin-top:0">The Free plan allows 100,000 database writes a day, so a big import is spread over days. On the Paid plan there is no daily limit for this.</p>
+      <select id="imPlan" aria-label="My Cloudflare plan"><option value="free">Free</option><option value="paid">Paid (Workers Paid)</option></select>
+      <h2 style="font-size:19px;margin-top:22px">Earlier imports</h2>
+      <div id="imHistory"></div>
+    </div>
+    <div id="imWork" hidden></div>
+  </section>
+
   <section id="done" hidden>
     <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
     <div id="doneBody"></div>
@@ -595,6 +614,10 @@
 <script src="nav.js"></script>
 <script src="listparse.js"></script>
 <script src="cart.js"></script>
+<script src="vendor/fflate.min.js"></script>
+<script src="xlsx.js"></script>
+<script src="importcheck.js"></script>
+<script src="importtemplate.js"></script>
 <script src="twofactor.js"></script>
 <script src="auth.js"></script>
 </body>

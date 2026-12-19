@@ -4,17 +4,18 @@ export class DoDb {
   constructor(storage) {
     this.storage = storage;
     this.sql = storage.sql;
+    this.rowsWritten = 0; // every row the app has written since this object woke up (index entries count too, as Cloudflare bills them)
   }
 
   exec(text) { this.sql.exec(text).toArray(); }
 
   prepare(text) {
-    const sql = this.sql;
+    const sql = this.sql, db = this;
     // Cloudflare refuses `undefined` and booleans as values; Node's SQLite quietly accepts them.
     const bind = (args) => args.map((a) => (a === undefined ? null : typeof a === 'boolean' ? Number(a) : typeof a === 'bigint' ? Number(a) : a instanceof Uint8Array ? a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength) : a));
     return {
       run(...args) {
-        sql.exec(text, ...bind(args)).toArray();
+        const cur = sql.exec(text, ...bind(args)); cur.toArray(); db.rowsWritten += cur.rowsWritten ?? 0;
         const m = sql.exec('select changes() as changes, last_insert_rowid() as id').one();
         return { changes: m.changes, lastInsertRowid: m.id };
       },

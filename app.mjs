@@ -10,6 +10,7 @@ import * as catalog from './catalog.mjs';
 import * as stock from './stock.mjs';
 import * as taxes from './taxes.mjs';
 import * as receipts from './receipts.mjs';
+import * as imports from './import.mjs';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
@@ -345,6 +346,16 @@ export function createApp(db, options = {}) {
 
     // ---- admin only
     ['POST', /^\/api\/products$/, 'admin', async (c) => [201, api.createProduct(await c.body())], (c, r) => `Added product "${r[0]?.name}" (${r.length} item${r.length === 1 ? '' : 's'})`],
+    ['GET', /^\/api\/import\/limits$/, 'admin', () => imports.limits(db, now())],
+    ['GET', /^\/api\/import\/batches$/, 'admin', () => imports.listBatches(db)],
+    ['POST', /^\/api\/import\/check$/, 'admin', async (c) => imports.existing(db, await c.body())],
+    ['POST', /^\/api\/import\/start$/, 'admin', async (c) => [201, imports.startBatch(db, await c.body(), c.user, now())], (c, r) => `Started importing "${r.file_name}" (${r.rows_total} rows)`],
+    ['GET', /^\/api\/import\/(\d+)$/, 'admin', (c) => imports.getBatch(db, id(c.m))],
+    ['POST', /^\/api\/import\/(\d+)\/chunk$/, 'admin', async (c) => imports.importChunk(db, id(c.m), await c.body(), c.user, now())],
+    ['POST', /^\/api\/import\/(\d+)\/finish$/, 'admin', async (c) => imports.finishBatch(db, id(c.m), (await c.body()).status), (c, r) => `Import #${r.id} ${r.status}: ${r.products} products, ${r.items} items, ${r.skipped} skipped`],
+    ['POST', /^\/api\/import\/(\d+)\/resume$/, 'admin', (c) => imports.resumeBatch(db, id(c.m)), (c, r) => `Resumed import #${r.id} at ${r.rows_done} of ${r.rows_total}`],
+    ['POST', /^\/api\/import\/(\d+)\/undo$/, 'admin', async (c) => imports.undoStep(db, id(c.m)), (c, r) => (r.done ? `Undid import #${id(c.m)}` : '')],
+    ['GET', /^\/api\/export\/items$/, 'admin', (c) => imports.exportPage(db, Object.fromEntries(c.url.searchParams))],
     ['GET', /^\/api\/tax$/, 'admin', () => taxes.getTax(db)],
     ['POST', /^\/api\/tax\/rules$/, 'admin', async (c) => [201, taxes.saveRule(db, null, await c.body())], (c, r) => `Added price rule "${r.name}"`],
     ['PUT', /^\/api\/tax\/rules\/(\d+)$/, 'admin', async (c) => taxes.saveRule(db, id(c.m), await c.body()), (c, r) => `Price rule "${r.name}" changed: ${r.slabs.map((s) => `${s.up_to_paise === null ? 'above' : 'up to ' + s.up_to_paise / 100}: ${s.rate}%`).join(', ')}`],
@@ -497,7 +508,7 @@ export function createApp(db, options = {}) {
             return new Response(out.image, { status: 200, headers: { ...SECURITY, 'content-type': out.type, 'cache-control': 'public, max-age=31536000, immutable', 'content-disposition': 'inline' } });
           }
           const [status, data] = Array.isArray(out) && typeof out[0] === 'number' ? out : [200, out];
-          if (note) auth.audit(db, user, 'change', note(ctx, data), now());
+          if (note) { const text = note(ctx, data); if (text) auth.audit(db, user, 'change', text, now()); }
           return reply(status, data);
         }
         return reply(404, { error: 'Not found' });

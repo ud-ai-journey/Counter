@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'done'];
-const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax', 'receipts'];
-const NAV_OF = { receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'done'];
+const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax', 'receipts', 'import'];
+const NAV_OF = { import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -31,7 +31,7 @@ const parentOf = (tab) => (tab === 'done' ? doneSpec?.parent : PARENT[tab]);
 const nav = TilloNav.createNav({
   history, location, tabs: TABS, rootOf: rootScreen, parentOf,
   allowed: (tab) => isAdmin() || !ADMIN_ONLY.includes(tab),
-  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts'), // a reload cannot reopen the camera by itself
+  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts' && tab !== 'import'), // a reload cannot reopen the camera by itself
   onShow: render,
 });
 const show = (tab, opts) => nav.go(tab, opts);
@@ -60,6 +60,7 @@ function render(tab) {
   if (tab === 'categories') loadCategoryAdmin();
   if (tab === 'tax') loadTax();
   if (tab === 'receipts') drawReceipts();
+  if (tab === 'import') loadImport();
   if (tab === 'done') drawDone();
   window.scrollTo(0, 0);
 }
@@ -1726,4 +1727,191 @@ $('rcAddFile').onchange = async (e) => {
 $('rcClose').onclick = () => goBack();
 async function drawUsage() {
   try { const u = await api('api/receipts/usage'); $('rcUsage').textContent = `Storage used by supplier-bill photos: ${(u.bytes / 1048576).toFixed(1)} MB (${u.files} ${u.files === 1 ? 'file' : 'files'}).`; } catch (e) { $('rcUsage').textContent = ''; }
+}
+
+
+// ================= IMPORT FROM EXCEL (More) =================
+// The file is read and checked in a worker (import-worker.js). Nothing is saved until the preview is accepted; then the rows go to the server a few hundred at a time.
+let imWorker = null, imState = null, imLimits = null, imResume = null, imRun = null;
+const fmtDur = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} hours`);
+const imSay = (html, ok) => msg($('imMsg'), html, ok);
+const downloadBytes = (bytes, name, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+async function loadImport() {
+  $('imStart').hidden = false; $('imWork').hidden = true; imSay('');
+  try { imLimits = await api('api/import/limits'); $('imPlan').value = imLimits.plan; } catch (e) { return imSay(esc(e.message)); }
+  const batches = await api('api/import/batches');
+  const open = batches.filter((b) => ['running', 'paused'].includes(b.status) && b.rows_done < b.rows_total);
+  $('imPaused').innerHTML = open.map((b) => `<div class="card" style="border-color:var(--brand)"><strong>Import of "${esc(b.file_name)}" paused at ${fmtN(b.rows_done)} of ${fmtN(b.rows_total)}</strong>
+    <div class="muted">${b.status === 'paused' ? 'Choose the same file to carry on where it stopped.' : 'It was interrupted. Choose the same file to carry on.'}</div><button class="primary cta" data-resume="${b.id}" style="margin-top:8px">Resume (choose the same file)</button></div>`).join('');
+  $('imHistory').innerHTML = batches.map((b) => `<div class="card"><div class="row"><div style="min-width:0"><strong style="overflow-wrap:anywhere">${esc(b.file_name)}</strong><div class="muted">${esc(b.created_at.slice(0, 10))} · ${fmtN(b.products)} products, ${fmtN(b.items)} sizes · ${b.status === 'done' ? 'finished' : b.status}</div></div></div>
+    <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap">${b.items ? `<button class="ghost" data-bc="${b.id}">Download barcodes (Excel)</button>` : ''}${['done', 'stopped', 'paused', 'undoing'].includes(b.status) && b.items ? `<button class="ghost" data-undo="${b.id}">Undo this import</button>` : ''}</div></div>`).join('') || '<p class="muted">None yet.</p>';
+}
+$('imPlan').onchange = async () => { try { await api('api/settings', { method: 'PUT', body: { cf_plan: $('imPlan').value } }); imLimits = await api('api/import/limits'); imSay('Saved.', true); } catch (e) { imSay(esc(e.message)); } };
+$('openImport').onclick = () => show('import');
+$('imTemplate').onclick = async () => { // the template with this shop's own categories in the dropdown
+  const cats = (await api('api/categories')).filter((c) => c.active).map((c) => c.name);
+  downloadBytes(TilloXlsx.write(TilloTemplate.build(cats)), 'tillo-stock-template.xlsx', XLSX_TYPE);
+};
+$('imPaused').onclick = (e) => { if (e.target.dataset.resume) { imResume = Number(e.target.dataset.resume); $('imFile').click(); } };
+$('imHistory').onclick = async (e) => {
+  const d = e.target.dataset;
+  try {
+    if (d.bc) await downloadBarcodes(Number(d.bc));
+    else if (d.undo) {
+      if (!confirm('Remove every item this import made? This only works if none of them has been sold, returned, bought against or changed by hand.')) return;
+      let r; do { r = await api(`api/import/${d.undo}/undo`, { method: 'POST', body: {} }); imSay(`Removing… ${fmtN(r.remaining)} left`, true); } while (!r.done);
+      await loadImport(); imSay('The import was undone.', true);
+    }
+  } catch (err) { imSay(esc(err.message)); }
+};
+
+// barcodes of one import (or any list) as an Excel file, fetched a page at a time
+async function downloadBarcodes(batch) {
+  imSay('Collecting the barcodes…', true);
+  const rows = [['Style code', 'Product name', 'Size', 'Colour', 'SKU', 'Barcode', 'Price with GST']];
+  let after = 0;
+  for (;;) {
+    const r = await api(`api/export/items?batch=${batch}&after=${after}`);
+    for (const i of r.rows) rows.push([i.style_code ?? '', i.name, i.size, i.colour, i.sku ?? '', i.barcode, i.price_paise / 100]);
+    if (r.next === null) break; after = r.next; imSay(`Collecting the barcodes… ${fmtN(rows.length - 1)}`, true);
+  }
+  downloadBytes(TilloXlsx.write([{ name: 'Barcodes', rows, textCols: [0, 4, 5], widths: [13, 32, 9, 12, 20, 16, 14] }]), `tillo-barcodes-import-${batch}.xlsx`, XLSX_TYPE);
+  imSay(`Saved ${fmtN(rows.length - 1)} barcodes.`, true);
+}
+
+$('imFile').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  imSay(''); $('imStart').hidden = true; $('imWork').hidden = false;
+  $('imWork').innerHTML = `<div class="card"><strong id="imProg">Opening the file…</strong><div class="bar" style="width:30%;margin-top:8px"></div></div>`;
+  const cats = (await api('api/categories')).filter((c) => c.active).map((c) => c.name);
+  imState = { file, cats, buffer: await file.arrayBuffer() };
+  startWorker();
+  imWorker.postMessage({ type: 'read', name: file.name, buffer: imState.buffer, categories: cats }, [imState.buffer]);
+};
+function startWorker() {
+  imWorker?.terminate();
+  imWorker = new Worker('import-worker.js');
+  imWorker.onmessage = (m) => {
+    const d = m.data;
+    if (d.type === 'progress') { if ($('imProg')) $('imProg').textContent = d.text; }
+    else if (d.type === 'error') { imSay(esc(d.message)); $('imStart').hidden = false; $('imWork').hidden = true; loadImport(); }
+    else if (d.type === 'checked') onChecked(d);
+    else if (d.type === 'rechecked') { imState.valid = d.valid; drawPreview(); }
+    else if (d.type === 'report') downloadBytes(d.bytes, 'tillo-rows-to-fix.xlsx', XLSX_TYPE);
+  };
+}
+// Which of these barcodes, SKUs and style codes are already in the shop? Asked 5,000 at a time.
+async function checkAgainstShop(valid) {
+  const out = [], bad = new Set();
+  const ask = async (kind, field, label) => {
+    const rows = valid.filter((r) => r[field]); const seen = new Map(rows.map((r) => [r[field], r]));
+    const list = [...seen.keys()];
+    for (let i = 0; i < list.length; i += 5000) {
+      $('imProg') && ($('imProg').textContent = `Checking ${label} against your shop… ${Math.min(i + 5000, list.length)} of ${list.length}`);
+      const r = await api('api/import/check', { method: 'POST', body: { [kind]: list.slice(i, i + 5000) } });
+      for (const v of r[kind]) for (const row of rows.filter((x) => x[field] === v)) { out.push({ row: row.n, col: label === 'style codes' ? 'Style code' : label === 'SKUs' ? 'SKU' : 'Barcode', level: label === 'style codes' ? 'warn' : 'error',
+        why: label === 'style codes' ? `Style code ${v} is already in your shop: these rows are added to that product if the name matches` : `${label === 'SKUs' ? 'SKU' : 'Barcode'} ${v} is already used by another item in your shop` }); if (label !== 'style codes') bad.add(row.n); }
+    }
+  };
+  await ask('barcodes', 'barcode', 'barcodes'); await ask('skus', 'sku', 'SKUs'); await ask('styles', 'style', 'style codes');
+  return { problems: out, bad: [...new Set(bad)] };
+}
+async function onChecked(d) {
+  imState.check = d; imState.valid = d.result.valid;
+  if (d.result.problems.some((p) => p.row === 1 && p.level === 'error')) { drawPreview(); return; }
+  try {
+    const { problems, bad } = await checkAgainstShop(d.result.valid);
+    if (problems.length) imWorker.postMessage({ type: 'recheck', problems, rows: bad });
+    else drawPreview();
+  } catch (err) { imSay(esc(err.message)); drawPreview(); }
+}
+const probLine = (p) => `<div class="row" style="align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><span class="${p.level === 'error' ? 'low' : 'muted'}" style="flex:none;min-width:76px">Row ${fmtN(p.row)}</span><span style="text-align:left;flex:1;min-width:0;overflow-wrap:anywhere"><strong>${esc(p.col)}:</strong> ${esc(p.why)}</span></div>`;
+function drawPreview(more = 0) {
+  const d = imState.check, r = d.result, valid = imState.valid;
+  const errors = r.problems.filter((p) => p.level === 'error'), warns = r.problems.filter((p) => p.level === 'warn');
+  const st = { products: new Set(valid.map((x) => x.group)).size, variants: valid.length, pieces: valid.reduce((a, x) => a + x.qty, 0) };
+  const value = valid.reduce((a, x) => a + (x.price_paise ?? Math.round((x.price_excl_paise ?? 0) * (1 + (x.gst ?? 5) / 100))) * x.qty, 0);
+  const lim = imLimits, perItem = lim.writes_per_item, est = valid.length * perItem + st.products * 3;
+  const days = lim.plan === 'free' ? Math.max(1, Math.ceil(est / (lim.daily_budget || 1))) : 1;
+  const unknown = Object.entries(r.unknown_categories);
+  const fatal = r.problems.some((p) => p.row === 1 && p.level === 'error');
+  $('imWork').innerHTML = `<div class="card hero"><div class="muted">${esc(imState.file.name)}</div><div class="big">${fmtN(valid.length)} of ${fmtN(d.total_rows)} rows can be imported</div>
+      <div class="muted">${fmtN(st.products)} products · ${fmtN(st.variants)} sizes · ${fmtN(st.pieces)} pieces · worth ${rp(value)} at selling price</div></div>
+    <div class="muted">Opened in ${(d.parse_ms / 1000).toFixed(1)} s, checked in ${(d.check_ms / 1000).toFixed(1)} s.${r.skipped_examples ? ` ${r.skipped_examples} example rows skipped.` : ''}</div>
+    ${fatal ? '' : `<div class="card ${est > (lim.left_today ?? Infinity) ? '' : 'soft'}"><strong>This import writes about ${fmtN(est)} database rows.</strong>
+      <div class="muted">${lim.plan === 'free' ? `Your Free plan allows 100,000 a day${lim.used_today ? ` (${fmtN(lim.used_today)} already used by imports today)` : ''}. ${days > 1 ? `So it will take about ${days} days: Tillo imports up to the day's allowance, pauses, and you press Resume tomorrow.` : 'That fits in one day.'}` : 'You said you are on the Paid plan: no daily limit applies. (More in DEPLOY.md.)'}</div></div>`}
+    ${unknown.length ? `<div class="card"><strong>${unknown.length} categories are not in your list</strong>
+      <div class="muted">${unknown.slice(0, 8).map(([n, c]) => `${esc(n)} (${c} rows)`).join(', ')}${unknown.length > 8 ? '…' : ''}</div>
+      <button class="ghost" id="imMakeCats" style="margin-top:8px">Create these categories</button></div>` : ''}
+    ${errors.length ? `<h2 style="font-size:19px;margin-top:16px;color:var(--bad)">${fmtN(errors.length)} problems to fix</h2><div class="card">${errors.slice(0, 20 + more).map(probLine).join('')}${errors.length > 20 + more ? `<button class="ghost" id="imMoreErr" style="margin-top:8px">Show more</button>` : ''}</div>
+      <button class="ghost" id="imReport" style="width:100%">Download the error report (Excel)</button>` : '<div class="msg ok">No problems found.</div>'}
+    ${warns.length ? `<details style="margin-top:10px"><summary>${fmtN(warns.length)} things to look at (they do not stop the import)</summary><div class="card">${warns.slice(0, 50).map(probLine).join('')}</div></details>` : ''}
+    <details style="margin-top:10px"><summary>The first 20 rows as they will be imported</summary><div style="overflow-x:auto"><table class="t"><tr><th>Name</th><th>Size</th><th>Colour</th><th>Price</th><th>Qty</th></tr>
+      ${valid.slice(0, 20).map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.size)}</td><td>${esc(x.colour)}</td><td>${x.price_paise == null ? esc(rp(x.price_excl_paise)) + ' + GST' : esc(rp(x.price_paise))}</td><td>${x.qty}</td></tr>`).join('')}</table></div></details>
+    ${valid.length ? `<button class="primary cta" id="imGo">${imResume ? 'Resume the import' : 'Import the valid rows now'} (${fmtN(valid.length)})</button>` : ''}
+    <button class="ghost" id="imCancel" style="width:100%;margin-top:10px">${errors.length ? 'Cancel and fix the file first' : 'Cancel'}</button>`;
+  $('imMoreErr') && ($('imMoreErr').onclick = () => drawPreview(more + 200));
+  $('imReport') && ($('imReport').onclick = () => imWorker.postMessage({ type: 'report' }));
+  $('imCancel').onclick = () => { imWorker?.terminate(); imResume = null; loadImport(); };
+  $('imMakeCats') && ($('imMakeCats').onclick = async () => {
+    try {
+      for (const [name] of unknown) await api('api/categories', { method: 'POST', body: { name } });
+      const cats = (await api('api/categories')).filter((c) => c.active).map((c) => c.name); imState.cats = cats;
+      $('imWork').innerHTML = '<div class="card"><strong id="imProg">Checking again…</strong></div>'; imWorker.postMessage({ type: 'again', categories: cats });
+    } catch (err) { imSay(esc(err.message)); }
+  });
+  $('imGo') && ($('imGo').onclick = () => runImport());
+}
+
+async function runImport() {
+  const valid = imState.valid, chunks = TilloImport.chunkRows(valid, 250);
+  const fp = `${imState.file.name}|${imState.check.total_rows}|${valid.length}`;
+  let batch;
+  try {
+    if (imResume) { batch = await api(`api/import/${imResume}`); if (batch.fingerprint !== fp) { imResume = null; return imSay('That is not the same file as the one that was paused. Choose the same file, or cancel and start a new import.'); } batch = await api(`api/import/${batch.id}/resume`, { method: 'POST', body: {} }); }
+    else batch = await api('api/import/start', { method: 'POST', body: { file_name: imState.file.name, rows_total: valid.length, chunks_total: chunks.length, fingerprint: fp } });
+  } catch (err) { return imSay(esc(err.message)); }
+  imResume = null; imLimits = await api('api/import/limits');
+  imRun = { stop: false, started: Date.now(), done: new Set(batch.chunks), batch, items: batch.items, products: batch.products, skipped: [], skippedCount: batch.skipped, written: 0, rowsDone: batch.rows_done };
+  const t0 = Date.now(), startRows = batch.rows_done;
+  $('imWork').innerHTML = `<div class="card"><strong id="imTitle">Importing…</strong><div style="height:14px;background:var(--soft);border-radius:8px;margin-top:10px;overflow:hidden"><div id="imBar" style="height:100%;width:0;background:var(--accent)"></div></div>
+    <div class="muted" id="imStats" style="margin-top:8px"></div></div><button class="ghost" id="imStop" style="width:100%">Stop</button>
+    <p class="muted">Keep this screen open. If the phone sleeps or the signal drops, nothing is lost: open Import from Excel again and choose the same file to resume.</p>`;
+  $('imStop').onclick = () => { imRun.stop = true; $('imStop').disabled = true; $('imTitle').textContent = 'Stopping…'; };
+  let budgetLeft = imLimits.left_today, reason = 'done';
+  try {
+    for (let i = 0; i < chunks.length; i++) {
+      if (imRun.done.has(i + 1)) continue;
+      if (imRun.stop) { reason = 'stopped'; break; }
+      const est = chunks[i].length * imLimits.writes_per_item;
+      if (budgetLeft !== null && est > budgetLeft && $('imWork')) { reason = 'budget'; break; }
+      const res = await api(`api/import/${batch.id}/chunk`, { method: 'POST', body: { chunk_no: i + 1, rows: chunks[i].map(slimRow) } });
+      imRun.done.add(i + 1);
+      if (!res.repeat) { imRun.items += res.items; imRun.products += res.products; imRun.skippedCount += res.skipped_count; imRun.skipped.push(...res.skipped); imRun.rowsDone += res.rows; imRun.written += res.rows_written ?? res.items * imLimits.writes_per_item; }
+      if (budgetLeft !== null) budgetLeft -= res.rows_written ?? res.items * imLimits.writes_per_item;
+      const pct = Math.round((imRun.rowsDone / valid.length) * 100), secs = (Date.now() - t0) / 1000, rate = (imRun.rowsDone - startRows) / Math.max(secs, 0.5);
+      $('imBar').style.width = pct + '%';
+      $('imStats').textContent = `${pct}% · ${fmtN(imRun.rowsDone)} of ${fmtN(valid.length)} · ${rate.toFixed(0)} items a second · about ${fmtDur((valid.length - imRun.rowsDone) / Math.max(rate, 1))} left`;
+    }
+    if (reason === 'done' && imRun.done.size >= chunks.length) await api(`api/import/${batch.id}/finish`, { method: 'POST', body: { status: 'done' } });
+    else await api(`api/import/${batch.id}/finish`, { method: 'POST', body: { status: 'paused' } });
+  } catch (err) { reason = 'error'; imRun.error = err.message; try { await api(`api/import/${batch.id}/finish`, { method: 'POST', body: { status: 'paused' } }); } catch (e) { /* offline: the server still knows how far it got */ } }
+  drawImportEnd(reason, batch, valid.length);
+}
+const slimRow = (r) => ({ n: r.n, group: r.group, style: r.style, name: r.name, category: r.category, kind: r.kind, size: r.size, colour: r.colour, price_paise: r.price_paise, price_excl_paise: r.price_excl_paise, gst: r.gst, hsn: r.hsn, cost_paise: r.cost_paise, qty: r.qty, barcode: r.barcode, sku: r.sku });
+function drawImportEnd(reason, batch, total) {
+  const r = imRun, finished = reason === 'done';
+  const head = finished ? 'The import is finished' : reason === 'budget' ? "Paused for today: you reached today's allowance" : reason === 'stopped' ? 'Stopped' : 'Paused: the connection was lost';
+  $('imWork').innerHTML = `<div class="donecard"><div class="tick" aria-hidden="true" style="${finished ? '' : 'background:var(--accent-soft);color:var(--brand)'}">${finished ? '✓' : 'II'}</div><h2>${head}</h2>
+    <div class="muted">${fmtN(r.rowsDone)} of ${fmtN(total)} rows done${r.error ? ` · ${esc(r.error)}` : ''}</div></div>
+    <div class="card donelist"><div class="row"><span>Products made</span><strong>${fmtN(r.products)}</strong></div><div class="row"><span>Sizes made (each with its own barcode)</span><strong>${fmtN(r.items)}</strong></div>
+      <div class="row"><span>Rows skipped</span><strong class="${r.skippedCount ? 'low' : ''}">${fmtN(r.skippedCount)}</strong></div><div class="row"><span>Database rows written</span><strong>${fmtN(r.written)}</strong></div></div>
+    ${r.skipped.length ? `<details><summary>Why rows were skipped</summary><div class="card">${r.skipped.slice(0, 50).map((s) => probLine({ row: s.row, col: s.col, why: s.why, level: 'error' })).join('')}</div></details>` : ''}
+    ${finished ? '' : reason === 'budget' ? '<p class="muted">Tomorrow, open Import from Excel, choose the same file and press Resume. Everything done so far is saved.</p>' : '<p class="muted">Open Import from Excel again, choose the same file and press Resume.</p>'}
+    ${r.items ? `<button class="primary" id="imBc" style="margin-top:12px">Download barcodes (Excel)</button>` : ''}
+    <button class="ghost" id="imBack" style="width:100%;margin-top:10px">Back to Import from Excel</button>`;
+  $('imBc') && ($('imBc').onclick = () => downloadBarcodes(batch.id).catch((e) => imSay(esc(e.message))));
+  $('imBack').onclick = () => loadImport();
 }
