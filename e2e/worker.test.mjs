@@ -290,6 +290,31 @@ test('on Cloudflare: receipts keep their bytes exactly, stock search and paging 
   worker = await startWorker({}, state);   // back to the shared state for any later test
 });
 
+test('on Cloudflare: a small import runs in chunks, counts the database rows it really wrote, can be repeated safely and undone; print settings and export work', { timeout: 180000 }, async () => {
+  await worker?.stop();
+  worker = await startWorker({}, mkdtempSync(join(tmpdir(), 'tillo-e2e-imp-')));
+  const o = browser(worker.base);
+  await o.post('/api/auth/setup', { shop_name: 'Imp', name: 'O', username: 'owner', password: 'correct horse' });
+  const mk = (n, name, size, extra = {}) => ({ n, group: name, style: '', name, category: 'Kurti', kind: 'variant', size, colour: 'Blue', price_paise: 99900, price_excl_paise: null, gst: null, hsn: '', cost_paise: 60000, qty: 4, barcode: '', sku: '', ...extra });
+  const b = (await o.post('/api/import/start', { file_name: 'a.xlsx', rows_total: 4, chunks_total: 2, chunk_rows: 100 })).data;
+  const c1 = (await o.post(`/api/import/${b.id}/chunk`, { chunk_no: 1, rows: [mk(2, 'Cotton kurti', 'M'), mk(3, 'Cotton kurti', 'L', { barcode: 'OWN00001' })] })).data;
+  assert.equal(c1.items, 2); assert.ok(c1.rows_written >= 8, `real rows written were counted (${c1.rows_written})`);
+  const again = (await o.post(`/api/import/${b.id}/chunk`, { chunk_no: 1, rows: [mk(2, 'Cotton kurti', 'M')] })).data; assert.equal(again.repeat, true);
+  await o.post(`/api/import/${b.id}/chunk`, { chunk_no: 2, rows: [mk(4, 'Silk saree', '', { kind: 'piece', qty: 1 })] });
+  assert.equal((await o.get('/api/items?q=cotton%20kurti%20blue')).data.items.length, 2);
+  assert.deepEqual((await o.get('/api/items?q=OWN00001')).data.items.map((i) => i.barcode), ['OWN00001']);
+  await o.post(`/api/import/${b.id}/finish`, { status: 'done' });
+  const page = (await o.get(`/api/export/items?batch=${b.id}`)).data; assert.equal(page.rows.length, 3);
+  const cfg = (await o.get('/api/print/config')).data; assert.equal(cfg.profiles.length, 4);
+  assert.equal((await o.put('/api/print/config', { ...cfg, part_size: 100 })).data.part_size, 100);
+  assert.equal((await o.post('/api/labels/printed', { ids: page.rows.map((r) => r.id) })).data.marked, 3);
+  assert.equal((await o.get(`/api/export/items?unprinted=1`)).data.rows.length, 0);
+  const u = (await o.post('/api/update/apply', { rows: [{ n: 2, barcode: 'OWN00001', price_paise: 109900, qty: 9 }] })).data; assert.deepEqual([u.prices, u.stock], [1, 1]);
+  const refused = await o.post(`/api/import/${b.id}/undo`); assert.equal(refused.status, 400); assert.match(refused.data.error, /changed by hand/);   // the Excel update changed stock, so the import can no longer be undone
+  assert.equal((await o.get('/api/items')).data.items.length, 3, 'and nothing was removed');
+  await worker.stop(); worker = await startWorker({}, state);
+});
+
 // Opt-in (it takes a few minutes): a shop with 50,000 items inside the real Cloudflare runtime, and how long each everyday screen takes.
 //   TILLO_BIG=1 node --test e2e/worker.test.mjs
 test('on Cloudflare: a 50,000-item shop (TILLO_BIG=1)', { timeout: 1500000, skip: process.env.TILLO_BIG ? false : 'set TILLO_BIG=1 to run' }, async () => {

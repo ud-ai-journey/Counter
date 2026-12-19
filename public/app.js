@@ -374,6 +374,7 @@ async function loadMoreStock() {
 const nearEnd = () => $('stock').offsetParent !== null && $('stkSentinel').getBoundingClientRect().top < window.innerHeight + 400;
 new IntersectionObserver((e) => { if (e[0].isIntersecting && nearEnd()) loadMoreStock(); }, { rootMargin: '400px' }).observe($('stkSentinel'));
 $('stkMore').onclick = loadMoreStock;
+window.addEventListener('scroll', () => { if (!stk.loading && nearEnd()) loadMoreStock(); }, { passive: true }); // the observer alone can miss a quick scroll
 
 function productCard(p) {
   const price = p.price_lo_paise === p.price_hi_paise ? rp(p.price_lo_paise) : `${rp(p.price_lo_paise)} – ${rp(p.price_hi_paise)}`;

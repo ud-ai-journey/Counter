@@ -180,6 +180,7 @@
     #printSheet .lrow:last-child { break-after:auto; page-break-after:auto; } }
   .flash { position:fixed; left:12px; right:12px; top:calc(70px + env(safe-area-inset-top)); z-index:25; padding:12px 14px; border-radius:14px; font-weight:700; text-align:center; background:var(--ok); color:#fff; opacity:0; transform:translateY(-8px); transition:opacity .15s, transform .15s; pointer-events:none; }
   .flash.on { opacity:1; transform:none; } .flash.warn { background:var(--warn); }
+  .row > button.ghost.wrap { white-space:normal; text-align:center; flex:0 1 auto; max-width:100%; }
   .choices { display:grid; gap:8px; }
   .choice { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:14px; padding:12px 14px; font:inherit; display:flex; flex-direction:column; gap:3px; min-height:44px; }
   .choice b { font-size:15px; } .choice span { font-size:13px; color:var(--muted); font-weight:400; }
@@ -638,7 +639,7 @@
         <label for="rcFooter">Message at the bottom</label><input id="rcFooter" maxlength="120">
         <div class="row" style="min-height:44px"><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcLogo" style="width:22px;height:22px"> Shop logo</label><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcQr" style="width:22px;height:22px"> QR of the invoice</label></div>
         <div class="row" style="min-height:44px"><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcCut" style="width:22px;height:22px"> Cut after printing</label><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcDrawer" style="width:22px;height:22px"> Open cash drawer</label></div>
-        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="ghost" id="rcTest" type="button">Print a receipt test page</button><button class="ghost" id="rcFile" type="button">Download a test file (ESC/POS)</button></div>
+        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="ghost" id="rcTest" type="button">Print a receipt test page</button><button class="ghost wrap" id="rcFile" type="button">Download a test file (ESC/POS)</button></div>
         <p class="muted">Receipts print through the printer's Windows driver, with the paper set to your roll width. The test page has a ruler across the full width, a barcode, a QR, a line of Telugu and a cut mark.</p></div>
       <label for="lbPart">Labels in one part</label><input id="lbPart" inputmode="numeric">
       <button class="primary" id="lbSave">Save printer and label settings</button>
@@ -646,7 +647,7 @@
     <details id="lbSetup" style="margin-top:10px"><summary>Printing setup: test labels and a checklist</summary>
       <div class="card"><strong>Printing through the printer's Windows driver (the normal way)</strong>
         <ol style="padding-left:20px;margin:8px 0"><li>Choose the label printer's driver as the printer.</li><li>Set the paper to a custom size equal to the label (for example 50 x 30 mm).</li><li>Set scale to 100% (no "fit to page").</li><li>Set margins to None.</li><li>Turn headers and footers off.</li></ol>
-        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" id="lbTest" type="button">Print a test label</button><button class="ghost" id="lbGrid" type="button">Print an alignment label</button><button class="ghost" id="lbPrn" type="button">Download a test file for the printer (TSPL)</button></div>
+        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" id="lbTest" type="button">Print a test label</button><button class="ghost wrap" id="lbGrid" type="button">Print an alignment label</button><button class="ghost wrap" id="lbPrn" type="button">Download a test file for the printer (TSPL)</button></div>
         <p class="muted">The alignment label has a border at the exact edges of the label, rulers in millimetres, a crosshair, a barcode and a line of Telugu. If the border is cut off or moved, change "Fine offset" in the printer profile.</p></div>
       <div class="card"><strong>Things to find out about your machines</strong><div style="overflow-x:auto"><table class="t"><tr><th>What</th><th>Why</th></tr>
         <tr><td>Each label's width and height in mm (measure the sticker)</td><td>sets the page</td></tr><tr><td>Gap between labels, and the kind: gap, black mark, continuous, hang tag</td><td>feeding and calibration</td></tr>

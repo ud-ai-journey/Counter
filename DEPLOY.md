@@ -122,6 +122,21 @@ real iPhone yet: do that first thing after deploying.
 4. **Supplier-bill photos and big shops.** Photos are stored in the shop's database (1.5 MB each, 6 per bill; More shows the total). They count toward the 5 GB limit, and every photo upload writes one large row, so the free plan's 100,000 rows written a day is not a concern for them. Search keeps a trigram index (`items_fts`): creating an item writes a few more index rows than before. A 50,000-item import in one day will reach the free plan's write limit; spread it over days or use the paid plan. After deploying, the first request upgrades the live database (categories, style codes, SKUs, search words and index are made once; nothing about bills, prices or stock changes). Take a backup first.
 5. **Watch it.** `npx wrangler tail` shows live errors. Observability is already switched on.
 
+## The big import (50,000 items) and the plan
+
+Measured in Cloudflare's local runtime: **6.9 database rows written per imported size**, so about **350,000 rows for 50,000 items**. The Free plan allows 100,000 a day. Choose before the day:
+- **Workers Paid (US$5 a month minimum, per Cloudflare's pricing page): recommended for the import.** It includes 50 million rows written a month and far more CPU per request. Import in one go, then you may go back to Free if the shop's daily use is small (check the limits first).
+- **Stay on Free:** Tillo imports up to 90,000 rows a day, pauses, and you press Resume the next day (about 4 days). Set More → Import from Excel → "Your Cloudflare plan" to say which you are on.
+Keep the import chunk small on Free (100 rows; about 10 to 16 ms wall time each in the local runtime). Take a backup before importing; **Undo this import** is there if it goes wrong and nothing has been sold.
+
+## First day with the printers (to do when they arrive)
+
+1. **Label printer (TT426B, USB, Windows):** install its driver; set a custom paper size equal to the label (More → Print labels → Printing setup shows the steps); print the **alignment label**; if the border is cut off or shifted, change "Fine offset" in the profile; print the **test label** and scan it with the app's camera and with the scanner.
+2. Measure the sticker (width, height, gap), note black mark or gap, ribbon type, and put them in the profile. Print one part of 20 before a part of 250.
+3. If the LAN port takes raw jobs on 9100 and you want no print box: download a part **File** (.prn) and run `tools/print-bridge/bridge.mjs` on the PC (see its README). Never run it unless the first test label comes out right.
+4. **Receipt printer (HS-KH80UL):** set the paper to the roll width in the driver; More → Print labels → "The receipt printer" → **Print a receipt test page**; check the ruler reaches both edges, the Telugu line, the QR (scan it), and that the cut lands below the cut mark. Try the cash drawer only if one is fitted.
+5. **Scanner (HC-710B):** More → Scanner test, scan a label: it should say "takes this as a scan" and show what it ends with. If it sends no Enter, Tillo waits a moment; set an Enter suffix from the scanner's manual if you can.
+
 ## Many shops
 
 Each shop is its own Durable Object, named by `tenantFor()` in `worker.mjs`. Today that returns one fixed name, so one

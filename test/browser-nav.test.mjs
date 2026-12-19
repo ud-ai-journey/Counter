@@ -10,7 +10,7 @@ test('every screen that is not a bottom tab has a Back button, and Back (the but
   const s = await boot();
   const page = await openApp(s, s.ownerCookie);
   assert.equal(await visible(page), 'home');
-  const SUB = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' };
+  const SUB = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop', import: 'shop', labels: 'shop', scantest: 'shop' };
   for (const [screen, from] of Object.entries(SUB)) {
     await page.eval(`show(${JSON.stringify(from)})`);
     await page.eval(`show(${JSON.stringify(screen)})`);
@@ -117,7 +117,7 @@ test('no link to the app\'s own pages opens a new window', () => {
 test('every screen fits a 320px phone with no sideways scrolling', { skip }, async () => {
   const s = await boot();
   const page = await openApp(s, s.ownerCookie, { width: 320, height: 640 });
-  const screens = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax'];
+  const screens = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'import', 'labels', 'scantest'];
   const bad = [];
   for (const sc of screens) {
     await page.eval(`show('${sc}')`);
@@ -144,6 +144,8 @@ test('the screens with real content in them also fit a 320px phone: a bill list,
   await page.eval(`showDone({ parent: 'stock', title: 'Cotton kurti with a very long name saved', html: '<div class="card donelist"><div class="row"><span>XXL · Dark green<div class="muted">Barcode 10000001 · KUR-0001-XXL-DAR</div></span><strong>₹12,999.50</strong></div></div>', actions: [{ label: 'Print labels', href: 'labels.html', cta: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] })`);
   await over('a success screen');
   await page.eval(`show('tax')`); await page.waitFor(`document.getElementById('taxGoods').innerHTML.length > 10`, 'tax'); await over('tax and prices');
+  await page.eval(`show('labels')`); await page.waitFor(`document.querySelectorAll('#lbTemplate option').length === 4`, 'labels'); await page.eval(`document.getElementById('lbDesign').open = true; document.getElementById('lbSetup').open = true`); await over('the print center, open');
+  await page.eval(`show('import')`); await page.waitFor(`document.getElementById('imPlan').value`, 'import'); await over('import from Excel');
   await page.eval(`document.getElementById('taxTemplate')?.click()`); await page.waitFor(`document.querySelector('[data-rule]')`, 'a rule'); await over('tax with a rule');
   await page.close();
 });
