@@ -45,6 +45,15 @@ const clean = ({ q, category, status, limit, offset, sort }) => ({
 });
 const categoryFilter = (category, alias) => (category === 'none' ? { sql: `${alias}.category_id is null`, args: [] } : /^\d+$/.test(category) ? { sql: `${alias}.category_id = ?`, args: [Number(category)] } : null);
 
+// The conditions for "items matching these words, category and status" (alias i for items, p for products), for other lists that filter the same way.
+export function itemFilter(opts = {}) {
+  const o = clean(opts), where = [], args = [];
+  const m = itemMatch(o.q); where.push(...m.sql); args.push(...m.args);
+  const cat = categoryFilter(o.category, 'p'); if (cat) { where.push(cat.sql); args.push(...cat.args); }
+  const st = statusSql(o.status); if (st) where.push(st);
+  return { where, args };
+}
+
 // One page of single items (for pickers: Bill by name, Buy, Returns). Oldest first, so paging never needs a big sort.
 export function listItems(db, opts = {}) {
   const o = clean(opts);

@@ -230,3 +230,16 @@ test('an old-shape database upgrades with the import tables and nothing about th
   const r = run(db, [R({ name: 'New', category: 'Kurti', price: '10' })]);
   assert.equal(r.results[0].items, 1); assert.equal(db.prepare('select barcode from items order by id desc limit 1').get().barcode, '10000006');
 });
+
+test('the barcode list for an import or for any stock filter: the same columns, paged, with the shop\'s own barcodes as they are', () => {
+  const { db } = shop();
+  const { b } = run(db, [R({ style: 'K-1', name: 'Cotton kurti', category: 'Kurti', size: 'M', colour: 'Blue', price: '999', barcode: 'OWN00001' }), R({ style: 'K-1', name: 'Cotton kurti', category: 'Kurti', size: 'L', colour: 'Blue', price: '1199' }), R({ name: 'Silk saree', category: 'Saree', price: '9000' })]);
+  const all = imp.exportPage(db, { batch: b.id });
+  assert.deepEqual(all.rows.map((r) => [r.style_code, r.name, r.size, r.barcode, r.price_paise]), [['K-1', 'Cotton kurti', 'M', 'OWN00001', 99900], ['K-1', 'Cotton kurti', 'L', '10000001', 119900], ['SAR-0001', 'Silk saree', '', '10000002', 900000]]);
+  assert.deepEqual(imp.exportPage(db, { limit: 2 }).next, all.rows[1].id);
+  assert.deepEqual(imp.exportPage(db, { q: 'kurti blue' }).rows.length, 2); assert.deepEqual(imp.exportPage(db, { q: 'saree' }).rows.length, 1);
+  assert.deepEqual(imp.exportPage(db, { barcode_from: '10000001', barcode_to: '10000009' }).rows.length, 2);
+  assert.equal(imp.exportPage(db, { unprinted: '1' }).rows.length, 3);
+  db.prepare("update items set labels_printed_at = datetime('now') where size = 'M'").run();
+  assert.equal(imp.exportPage(db, { unprinted: '1' }).rows.length, 2);
+});

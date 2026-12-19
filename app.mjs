@@ -11,6 +11,8 @@ import * as stock from './stock.mjs';
 import * as taxes from './taxes.mjs';
 import * as receipts from './receipts.mjs';
 import * as imports from './import.mjs';
+import './public/barcode.js';
+import './public/labelengine.js';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
@@ -26,6 +28,11 @@ const itemSelect = `select i.id, i.kind, i.size, i.colour, i.price_paise, i.pric
   from items i join products p on p.id = i.product_id`;
 
 export const LABEL_MAX = 1000;
+// the shop's printer profiles, label designs and receipt settings (always cleaned, so a bad value in storage cannot reach a printer)
+function printConfig(db) {
+  let stored = {}; try { stored = JSON.parse(db.prepare("select value from settings where key = 'print_config'").get()?.value ?? '{}'); } catch { /* start from the ready-made ones */ }
+  return globalThis.TilloLabels.cleanConfig(stored);
+}
 export const BACKUP_ONE_FILE_MAX = 20000;   // items + bill lines; above this the one-file download is refused and the app uses slices
 
 export function createApi(db) {
@@ -355,6 +362,9 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/import\/(\d+)\/finish$/, 'admin', async (c) => imports.finishBatch(db, id(c.m), (await c.body()).status), (c, r) => `Import #${r.id} ${r.status}: ${r.products} products, ${r.items} items, ${r.skipped} skipped`],
     ['POST', /^\/api\/import\/(\d+)\/resume$/, 'admin', (c) => imports.resumeBatch(db, id(c.m)), (c, r) => `Resumed import #${r.id} at ${r.rows_done} of ${r.rows_total}`],
     ['POST', /^\/api\/import\/(\d+)\/undo$/, 'admin', async (c) => imports.undoStep(db, id(c.m)), (c, r) => (r.done ? `Undid import #${id(c.m)}` : '')],
+    ['GET', /^\/api\/print\/config$/, 'user', () => printConfig(db)],
+    ['PUT', /^\/api\/print\/config$/, 'admin', async (c) => { const clean = globalThis.TilloLabels.cleanConfig(await c.body()); db.prepare("insert into settings (key, value) values ('print_config', ?) on conflict(key) do update set value = excluded.value").run(JSON.stringify(clean)); return clean; }, () => 'Printer and label settings saved'],
+    ['POST', /^\/api\/labels\/printed$/, 'admin', async (c) => { const ids = ((await c.body()).ids ?? []).map(Number).filter(Number.isInteger).slice(0, 1000); db.prepare("update items set labels_printed_at = datetime('now') where id in (select value from json_each(?))").run(JSON.stringify(ids)); return { marked: ids.length }; }],
     ['GET', /^\/api\/export\/items$/, 'admin', (c) => imports.exportPage(db, Object.fromEntries(c.url.searchParams))],
     ['GET', /^\/api\/tax$/, 'admin', () => taxes.getTax(db)],
     ['POST', /^\/api\/tax\/rules$/, 'admin', async (c) => [201, taxes.saveRule(db, null, await c.body())], (c, r) => `Added price rule "${r.name}"`],

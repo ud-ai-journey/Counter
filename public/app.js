@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'done'];
-const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax', 'receipts', 'import'];
-const NAV_OF = { import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'labels', 'done'];
+const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'labels'];
+const NAV_OF = { labels: 'shop', import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { labels: 'shop', import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -31,7 +31,7 @@ const parentOf = (tab) => (tab === 'done' ? doneSpec?.parent : PARENT[tab]);
 const nav = TilloNav.createNav({
   history, location, tabs: TABS, rootOf: rootScreen, parentOf,
   allowed: (tab) => isAdmin() || !ADMIN_ONLY.includes(tab),
-  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts' && tab !== 'import'), // a reload cannot reopen the camera by itself
+  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts' && tab !== 'import' && tab !== 'labels'), // a reload cannot reopen the camera by itself
   onShow: render,
 });
 const show = (tab, opts) => nav.go(tab, opts);
@@ -61,6 +61,7 @@ function render(tab) {
   if (tab === 'tax') loadTax();
   if (tab === 'receipts') drawReceipts();
   if (tab === 'import') loadImport();
+  if (tab === 'labels') loadLabelsScreen();
   if (tab === 'done') drawDone();
   window.scrollTo(0, 0);
 }
@@ -420,6 +421,7 @@ function drawPickBar() {
   $('printSel').hidden = !n; $('pickClear').hidden = !n;
   $('printSel').textContent = `Print labels for ${n} ${n === 1 ? 'size' : 'sizes'}`;
 }
+$('stkBarcodes').onclick = () => downloadBarcodes(0, stkQuery(), (t, ok) => { $('pickNote').textContent = t.replace(/<[^>]*>/g, ''); }).catch((e) => { $('pickNote').textContent = e.message; });
 $('pickClear').onclick = () => { picked.clear(); document.querySelectorAll('[data-pick]').forEach((c) => (c.checked = false)); $('pickNote').textContent = ''; drawPickBar(); };
 $('pickAll').onclick = async () => {
   try {
@@ -458,7 +460,7 @@ $('list').onclick = async (e) => {
 };
 $('printSel').onclick = () => {
   if (!picked.size) return alert('Tick the sizes you want labels for.');
-  location.href = inApp('labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(','));
+  show('labels');
 };
 
 // ================= ADD PRODUCT =================
@@ -580,11 +582,11 @@ $('save').onclick = async () => {
       ? await api(`api/products/${addTarget.product_id}/items`, { method: 'POST', body: { kind: addTarget.kind, no_stock: $('pNoStock').checked, variants } })
       : await api('api/products', { method: 'POST', body: { name: $('pName').value, category_id: /^\d+$/.test($('pCat').value) ? $('pCat').value : undefined, hsn: $('pHsn').value, ...($('pGstMode').hidden || $('pGstMode').value === 'fixed' ? { gst_rate: $('pGst').value } : { gst_mode: 'rule' }),
         style_code: styleEdited && $('pStyle').value.trim() ? $('pStyle').value : undefined, kind: addKind, no_stock: $('pNoStock').checked, variants } });
-    const labelLink = inApp('labels.html?items=' + made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(','));
+    for (const m of made) picked.set(m.id, Math.max(m.qty, 1)); // the new sizes are ticked for the print center
     addFresh = true; addTarget = null; addNoStock = false;
     showDone({ parent: 'stock', title: `${made[0].name} saved`, sub: `${made.length} ${made.length === 1 ? 'item' : 'items'}, each with its own barcode`,
       html: `<div class="card donelist">${made.map((m) => `<div class="row"><span>${esc(describe(m)) || 'One item'}<div class="muted">Barcode ${esc(m.barcode)}${m.sku ? ' · ' + esc(m.sku) : ''}</div></span><span style="text-align:right"><strong>${rupees(m.price)}</strong><div class="muted">${m.kind === 'piece' ? '1 piece' : m.qty + ' in stock'}</div></span></div>`).join('')}</div>`,
-      actions: [{ label: 'Print labels', href: labelLink, cta: true }, { label: 'Add another product', act: 'addAnother', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
+      actions: [{ label: 'Print labels', act: 'printNew', cta: true }, { label: 'Add another product', act: 'addAnother', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
   } catch (e) {
     msg($('addMsg'), esc(e.message));
   } finally { $('save').disabled = false; }
@@ -594,6 +596,8 @@ DONE_ACTS.newBuy = () => show('buy');
 DONE_ACTS.newOrder = () => show('orderNew');
 DONE_ACTS.toOrders = () => show('orders');
 DONE_ACTS.addAnother = () => openAdd();
+DONE_ACTS.printNew = () => { show('labels'); };
+DONE_ACTS.printArrived = () => { show('labels'); };
 DONE_ACTS.toStock = () => show('stock');
 
 // ================= DUES (customers + bills) =================
@@ -847,7 +851,7 @@ $('bSave').onclick = async () => {
       bill_total: $('bTotal').value, payments,
       lines: buyLines.map((l) => ({ item_id: l.item.id, qty: l.qty, cost: l.cost, gst_rate: l.rate })) } });
     const failed = await uploadPending(pu.id);
-    const labels = pu.lines.map((l) => `${l.item_id}:${l.qty}`).join(',');
+    for (const l of pu.lines) picked.set(l.item_id, l.qty);
     buyLines = []; buyKey = crypto.randomUUID();
     for (const id of ['bNo', 'bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).value = '';
     renderBuyLines(); msg($('bSaveMsg'), '');
@@ -856,7 +860,7 @@ $('bSave').onclick = async () => {
         <div class="row ${pu.due_paise > 0 ? 'low' : 'good'}"><span>${pu.due_paise > 0 ? 'You still owe the supplier' : 'Paid in full'}</span><strong>${pu.due_paise > 0 ? rp(pu.due_paise) : '✓'}</strong></div></div>
         ${(pu.warnings || []).map((w) => `<div class="msg">⚠ ${esc(w)}</div>`).join('')}
         ${failed.length ? `<div class="msg">The bill is saved, but ${failed.length} photo${failed.length === 1 ? '' : 's'} could not be kept (${esc(failed[0])}). Add ${failed.length === 1 ? 'it' : 'them'} again from Dues, under I owe suppliers.</div>` : ''}`,
-      actions: [{ label: 'Print labels for what arrived', href: inApp('labels.html?items=' + labels), cta: true },
+      actions: [{ label: 'Print labels for what arrived', act: 'printArrived', cta: true },
         { label: 'Enter another supplier bill', act: 'newBuy', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
   } catch (e) {
     msg($('bSaveMsg'), esc(e.message));
@@ -1768,17 +1772,17 @@ $('imHistory').onclick = async (e) => {
 };
 
 // barcodes of one import (or any list) as an Excel file, fetched a page at a time
-async function downloadBarcodes(batch) {
-  imSay('Collecting the barcodes…', true);
+async function downloadBarcodes(batch, query = '', say = imSay) {
+  say('Collecting the barcodes…', true);
   const rows = [['Style code', 'Product name', 'Size', 'Colour', 'SKU', 'Barcode', 'Price with GST']];
   let after = 0;
   for (;;) {
-    const r = await api(`api/export/items?batch=${batch}&after=${after}`);
+    const r = await api(`api/export/items?${batch ? 'batch=' + batch + '&' : ''}${query}&after=${after}`);
     for (const i of r.rows) rows.push([i.style_code ?? '', i.name, i.size, i.colour, i.sku ?? '', i.barcode, i.price_paise / 100]);
-    if (r.next === null) break; after = r.next; imSay(`Collecting the barcodes… ${fmtN(rows.length - 1)}`, true);
+    if (r.next === null) break; after = r.next; say(`Collecting the barcodes… ${fmtN(rows.length - 1)}`, true);
   }
-  downloadBytes(TilloXlsx.write([{ name: 'Barcodes', rows, textCols: [0, 4, 5], widths: [13, 32, 9, 12, 20, 16, 14] }]), `tillo-barcodes-import-${batch}.xlsx`, XLSX_TYPE);
-  imSay(`Saved ${fmtN(rows.length - 1)} barcodes.`, true);
+  downloadBytes(TilloXlsx.write([{ name: 'Barcodes', rows, textCols: [0, 4, 5], widths: [13, 32, 9, 12, 20, 16, 14] }]), batch ? `tillo-barcodes-import-${batch}.xlsx` : 'tillo-barcodes.xlsx', XLSX_TYPE);
+  say(`Saved ${fmtN(rows.length - 1)} barcodes.`, true);
 }
 
 $('imFile').onchange = async (e) => {
@@ -1915,3 +1919,196 @@ function drawImportEnd(reason, batch, total) {
   $('imBc') && ($('imBc').onclick = () => downloadBarcodes(batch.id).catch((e) => imSay(esc(e.message))));
   $('imBack').onclick = () => loadImport();
 }
+
+// ================= PRINT CENTER: labels (More → Print labels) =================
+// A label is drawn as a picture at the printer's own dots (labelengine.js lays it out, labelrender.js draws it), so what you preview is what prints.
+// Printing is a part at a time (the part size is a setting), never all 50,000 at once.
+const LB = TilloLabels, LBR = TilloLabelRender;
+let lbCfg = null, lbSel = { p: 0, t: 0 }, lbLogo = null, lbRun = null;
+const PROFILE_FIELDS = [
+  ['name', 'Name', 'text'], ['dpi', 'Printer sharpness (DPI)', 'select', [[203, '203 (most label printers)'], [300, '300']]], ['width_mm', 'Label width (mm)', 'num'], ['height_mm', 'Label height (mm)', 'num'],
+  ['media', 'Label type', 'select', [['gap', 'Labels with a gap between'], ['blackmark', 'Black mark on the back'], ['continuous', 'Continuous roll']]], ['gap_mm', 'Gap between labels (mm)', 'num'],
+  ['across', 'Labels across the roll', 'select', [[1, '1'], [2, '2'], [3, '3']]], ['hgap_mm', 'Gap between columns (mm)', 'num'], ['margin_left_mm', 'Left and right margin (mm)', 'num'], ['margin_top_mm', 'Top and bottom margin (mm)', 'num'],
+  ['offset_x_mm', 'Fine offset across (mm, can be negative)', 'num'], ['offset_y_mm', 'Fine offset down (mm, can be negative)', 'num'], ['rotation', 'Turn the label', 'select', [[0, 'Not turned'], [90, '90°'], [180, '180°'], [270, '270°']]],
+  ['method', 'Printing method', 'select', [['transfer', 'Thermal transfer (with ribbon)'], ['direct', 'Direct thermal (no ribbon)']]], ['darkness', 'Darkness (0 to 15)', 'num'], ['speed', 'Speed (1 to 10)', 'num'], ['max_width_mm', 'Widest the printer prints (mm)', 'num'], ['note', 'How it is connected (a note)', 'text'],
+];
+const TPL_ELEMENTS = [['shop', 'Shop name'], ['logo', 'Shop logo'], ['name', 'Product name'], ['variant', 'Size and colour'], ['sku', 'SKU'], ['price', 'Price'], ['barcode', 'Barcode'], ['border', 'Border']];
+
+async function loadLabelsScreen() {
+  lbMsg('');
+  lbCfg = await api('api/print/config');
+  lbSel.p = Math.min(lbSel.p, lbCfg.profiles.length - 1); lbSel.t = lbCfg.default_template;
+  if (settings.logo_v && !lbLogo) lbLogo = await LBR.loadImage('api/logo?v=' + encodeURIComponent(settings.logo_v));
+  const [cats, batches] = await Promise.all([api('api/categories'), api('api/import/batches')]);
+  $('lbCat').innerHTML = '<option value="">Every category</option>' + cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('lbBatch').innerHTML = batches.filter((b) => b.items).map((b) => `<option value="${b.id}">${esc(b.file_name)} · ${esc(b.created_at.slice(0, 10))} (${fmtN(b.items)})</option>`).join('') || '<option value="">No imports yet</option>';
+  $('lbPart').value = lbCfg.part_size;
+  drawLabelForms(); drawLbSummary();
+}
+const lbMsg = (t, ok) => msg($('lbMsg'), t, ok);
+function drawLabelForms() {
+  $('lbProfile').innerHTML = lbCfg.profiles.map((p, i) => `<option value="${i}" ${i === lbSel.p ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  $('lbTpl').innerHTML = lbCfg.templates.map((t, i) => `<option value="${i}" ${i === lbSel.t ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+  $('lbTemplate').innerHTML = $('lbTpl').innerHTML;
+  const p = lbCfg.profiles[lbSel.p], t = lbCfg.templates[lbSel.t];
+  $('lbProfileForm').innerHTML = PROFILE_FIELDS.map(([k, label, type, opts]) => `<label>${label}</label>` + (type === 'select'
+    ? `<select data-pf="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(p[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+    : `<input data-pf="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(p[k])}">`)).join('');
+  const sizes = (k, v) => `<select data-tp="${k}.size" aria-label="Size"><option value="S" ${v === 'S' ? 'selected' : ''}>Small</option><option value="M" ${v === 'M' ? 'selected' : ''}>Medium</option><option value="L" ${v === 'L' ? 'selected' : ''}>Large</option></select>`;
+  $('lbTplForm').innerHTML = `<label>Design name</label><input data-tp="name" value="${esc(t.name)}"><label>Printer it is made for</label><select data-tp="profile">${lbCfg.profiles.map((q, i) => `<option value="${i}" ${t.profile === i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select>` +
+    TPL_ELEMENTS.map(([k, label]) => `<div class="row" style="min-height:44px;margin-top:6px"><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:22px;height:22px" data-tp="${k}.on" ${t[k].on ? 'checked' : ''}> ${label}</label>
+      ${k === 'barcode' ? '' : k === 'border' ? '' : k === 'logo' ? `<span class="muted">${t.logo.mm} mm</span>` : sizes(k, t[k].size)}</div>`).join('') +
+    `<div class="grid2"><div><label>Logo height (mm)</label><input data-tp="logo.mm" inputmode="decimal" value="${t.logo.mm}"></div><div><label>Logo style</label><select data-tp="logo.mode"><option value="threshold" ${t.logo.mode === 'threshold' ? 'selected' : ''}>Black and white</option><option value="dither" ${t.logo.mode === 'dither' ? 'selected' : ''}>Dotted (for photos)</option></select></div>
+      <div><label>Barcode height (mm)</label><input data-tp="barcode.height_mm" inputmode="decimal" value="${t.barcode.height_mm}"></div><div><label>Dots in each bar (2 or more)</label><input data-tp="barcode.module" inputmode="numeric" value="${t.barcode.module}"></div>
+      <div><label>Behind the price</label><select data-tp="price.box">${[['none', 'Nothing'], ['frame', 'A frame'], ['shade', 'A dotted shade'], ['inverted', 'Solid black (white price)']].map(([v, l]) => `<option value="${v}" ${t.price.box === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="row" style="align-items:flex-end"><label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" style="width:22px;height:22px" data-tp="price.rupee" ${t.price.rupee ? 'checked' : ''}> Show ₹</label></div></div>
+    <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" style="width:22px;height:22px" data-tp="barcode.text" ${t.barcode.text ? 'checked' : ''}> Show the number under the barcode</label>`;
+  drawLbPreview();
+}
+const SAMPLE = () => ({ shop: settings.shop_name || 'Your shop', name: 'Cotton kurti with a long name', size: 'M', colour: 'Blue', sku: 'KUR-0012-M-BLU', price: 1299, barcode: '10000001', logo: lbLogo ? { w: lbLogo.naturalWidth, h: lbLogo.naturalHeight } : null });
+const dataOfRow = (r) => ({ shop: settings.shop_name || '', name: r.name, size: r.size, colour: r.colour, sku: r.sku, price: r.price_paise / 100, barcode: r.barcode, logo: lbLogo ? { w: lbLogo.naturalWidth, h: lbLogo.naturalHeight } : null });
+function drawLbPreview() {
+  const p = lbCfg.profiles[lbSel.p], t = lbCfg.templates[lbSel.t], lab = LB.layoutLabel(p, t, SAMPLE(), LBR.measure);
+  const { canvas, black } = LBR.draw(lab, SAMPLE(), { logoImage: lbLogo, rotation: p.rotation, offsetX: LB.dots(p.offset_x_mm, p.dpi), offsetY: LB.dots(p.offset_y_mm, p.dpi) });
+  canvas.style.cssText = `width:${Math.min(canvas.width * 1.6, 560)}px;max-width:100%;image-rendering:pixelated;border:1px dashed #bbb`;
+  $('lbPreview').replaceChildren(canvas);
+  const warn = LB.checkSetup(p, t, lab); if (black > 0.35) warn.push(`${Math.round(black * 100)}% of the label is black. A big black area wears out the ribbon and can smear.`);
+  $('lbWarn').innerHTML = warn.map((w) => `<div class="msg">⚠ ${esc(w)}</div>`).join('');
+  $('lbPreviewInfo').textContent = `${canvas.width} × ${canvas.height} dots (${p.width_mm} × ${p.height_mm} mm at ${p.dpi} DPI)${p.across > 1 ? `, ${p.across} across` : ''}`;
+}
+$('lbProfile').onchange = () => { lbSel.p = Number($('lbProfile').value); drawLabelForms(); };
+$('lbTpl').onchange = () => { lbSel.t = Number($('lbTpl').value); lbSel.p = lbCfg.templates[lbSel.t].profile; drawLabelForms(); };
+$('lbProfileForm').oninput = $('lbProfileForm').onchange = (e) => { const k = e.target.dataset.pf; if (!k) return; lbCfg.profiles[lbSel.p] = LB.cleanProfile({ ...lbCfg.profiles[lbSel.p], [k]: e.target.value }); lbCfg.profiles[lbSel.p][k] = ['name', 'note'].includes(k) ? e.target.value : lbCfg.profiles[lbSel.p][k]; drawLbPreview(); };
+$('lbTplForm').oninput = $('lbTplForm').onchange = (e) => {
+  const path = e.target.dataset.tp; if (!path) return;
+  const t = JSON.parse(JSON.stringify(lbCfg.templates[lbSel.t])), val = e.target.type === 'checkbox' ? e.target.checked : e.target.value, [a, b] = path.split('.');
+  if (b) t[a][b] = val; else t[a] = a === 'profile' ? Number(val) : val;
+  lbCfg.templates[lbSel.t] = { ...LB.cleanTemplate(t), profile: t.profile }; if (a === 'name') lbCfg.templates[lbSel.t].name = val;
+  if (a === 'profile') { lbSel.p = Number(val); }
+  drawLbPreview();
+};
+$('lbProfileNew').onclick = () => { lbCfg.profiles.push(LB.cleanProfile({ ...lbCfg.profiles[lbSel.p], name: 'New profile' })); lbSel.p = lbCfg.profiles.length - 1; drawLabelForms(); };
+$('lbProfileDel').onclick = () => { if (lbCfg.profiles.length < 2) return lbMsg('Keep at least one printer profile.'); lbCfg.profiles.splice(lbSel.p, 1); lbCfg.templates.forEach((t) => { t.profile = Math.min(t.profile, lbCfg.profiles.length - 1); }); lbSel.p = 0; drawLabelForms(); };
+$('lbTplNew').onclick = () => { lbCfg.templates.push({ ...JSON.parse(JSON.stringify(lbCfg.templates[lbSel.t])), name: 'New design' }); lbSel.t = lbCfg.templates.length - 1; drawLabelForms(); };
+$('lbTplReset').onclick = async () => { if (!confirm('Go back to the ready-made printer profiles and designs? Your changes are lost.')) return; lbCfg = LB.cleanConfig({ profiles: LB.READY.map((r) => r.profile), templates: LB.READY.map((r, i) => ({ ...r.template, profile: i })), part_size: lbCfg.part_size, receipt: lbCfg.receipt }); lbSel = { p: 0, t: 0 }; drawLabelForms(); };
+$('lbSave').onclick = async () => {
+  lbCfg.part_size = Number($('lbPart').value) || 250;
+  try { lbCfg = await api('api/print/config', { method: 'PUT', body: lbCfg }); lbMsg('Saved.', true); drawLabelForms(); } catch (e) { lbMsg(esc(e.message)); }
+};
+$('openLabels').onclick = () => show('labels');
+$('lbSource').onchange = () => { const s = $('lbSource').value; $('lbBatchBox').hidden = s !== 'batch'; $('lbRangeBox').hidden = s !== 'range'; drawLbSummary(); };
+$('lbQty').onchange = () => { $('lbFixedBox').hidden = $('lbQty').value !== 'fixed'; };
+const lbRunTemplate = () => { const t = lbCfg.templates[Number($('lbTemplate').value)]; return { t, p: lbCfg.profiles[t.profile] }; };
+function drawLbSummary() {
+  $('lbSummary').textContent = $('lbSource').value === 'picked' ? (picked.size ? `${picked.size} size${picked.size === 1 ? '' : 's'} ticked on the Stock screen.` : 'Nothing is ticked yet. Tick "Print label" on sizes in the Stock screen, or choose another source.') : '';
+}
+
+// ---- getting the labels of one part ready, and printing them
+const lbQuery = () => {
+  const s = $('lbSource').value, q = new URLSearchParams();
+  if ($('lbCat').value) q.set('category', $('lbCat').value);
+  if (s === 'unprinted') q.set('unprinted', '1'); if (s === 'batch') q.set('batch', $('lbBatch').value);
+  if (s === 'range') { if ($('lbFrom').value) q.set('barcode_from', $('lbFrom').value.trim()); if ($('lbTo').value) q.set('barcode_to', $('lbTo').value.trim()); }
+  return q;
+};
+const copiesOf = (row) => { const r = $('lbQty').value; const n = r === 'one' ? 1 : r === 'stock' ? Math.max(row.qty, 1) : Math.max(1, Math.min(200, Number($('lbFixed').value) || 1)); return picked.has(row.id) && $('lbSource').value === 'picked' ? picked.get(row.id) : n; };
+$('lbPrepare').onclick = () => {
+  const s = $('lbSource').value;
+  if (s === 'picked' && !picked.size) return lbMsg('Tick some sizes on the Stock screen first, or choose another source.');
+  if (s === 'batch' && !$('lbBatch').value) return lbMsg('Choose an import.');
+  lbMsg(''); const { t, p } = lbRunTemplate();
+  lbRun = { s, query: lbQuery(), after: 0, ids: s === 'picked' ? [...picked.keys()].sort((a, b) => a - b) : null, idPos: 0, parts: [], ended: false, template: t, profile: p, partSize: Number($('lbPart').value) || lbCfg.part_size };
+  $('lbParts').innerHTML = ''; nextPart();
+};
+async function nextPart() {
+  if (!lbRun || lbRun.ended) return;
+  const part = { no: lbRun.parts.length + 1, rows: [], labels: 0, printed: false };
+  $('lbPrepare').disabled = true;
+  try {
+    lbRun.buffer ??= []; lbRun.more ??= true;
+    while (part.labels < lbRun.partSize && (lbRun.buffer.length || lbRun.more)) {
+      if (!lbRun.buffer.length) {
+        let r;
+        if (lbRun.ids) { const slice = lbRun.ids.slice(lbRun.idPos, lbRun.idPos + 100); r = slice.length ? await api(`api/export/items?ids=${slice.join(',')}&limit=100`) : { rows: [], next: null }; lbRun.idPos += 100; if (lbRun.idPos >= lbRun.ids.length) r.next = null; }
+        else { const q = new URLSearchParams(lbRun.query); q.set('after', lbRun.after); q.set('limit', '500'); r = await api('api/export/items?' + q); lbRun.after = r.next ?? lbRun.after; }
+        lbRun.buffer = r.rows; lbRun.more = r.next !== null;
+        if (!r.rows.length) break;
+      }
+      const row = lbRun.buffer.shift(), copies = copiesOf(row); part.rows.push({ row, copies }); part.labels += copies;   // a size's labels all go in the same part
+    }
+    lbRun.ended = !lbRun.buffer.length && !lbRun.more;
+  } catch (e) { lbMsg(esc(e.message)); }
+  $('lbPrepare').disabled = false;
+  if (part.rows.length) lbRun.parts.push(part);
+  drawParts();
+}
+function drawParts() {
+  const done = lbRun.parts.filter((p) => p.printed).reduce((a, p) => a + p.labels, 0);
+  $('lbParts').innerHTML = `<h2 style="font-size:19px;margin-top:18px">Parts</h2><p class="muted" style="margin-top:0">${fmtN(done)} labels marked as printed in this run.</p>` + (lbRun.parts.length ? lbRun.parts.map((p) => `<div class="card"><div class="row"><div><strong>Part ${p.no}</strong><div class="muted">${fmtN(p.labels)} labels · ${p.rows.length} sizes · ${p.printed ? '<span class="good">printed ✓</span>' : 'not printed yet'}</div></div>
+    <span class="chipset"><button class="ghost" data-lbprint="${p.no}">${p.printed ? 'Reprint' : 'Print'}</button><button class="ghost" data-lbprn="${p.no}">File</button></span></div></div>`).join('') : '<p class="muted">Nothing matches.</p>')
+    + (lbRun.ended ? (lbRun.parts.length ? '<p class="muted">That is everything.</p>' : '') : '<button class="primary" id="lbNextPart">Get the next part ready</button>');
+  $('lbNextPart') && ($('lbNextPart').onclick = nextPart);
+}
+$('lbParts').onclick = (e) => { const d = e.target.dataset; if (d.lbprint) printPart(lbRun.parts[d.lbprint - 1]); if (d.lbprn) downloadTspl(lbRun.parts[d.lbprn - 1]); };
+
+function labelCanvases(part, profile, template) {
+  const out = [], cache = new Map();
+  for (const { row, copies } of part.rows) {
+    const data = dataOfRow(row); let lab = cache.get(row.id);
+    if (!lab) { const L1 = LB.layoutLabel(profile, template, data, LBR.measure); lab = LBR.draw(L1, data, { logoImage: lbLogo, rotation: profile.rotation, offsetX: LB.dots(profile.offset_x_mm, profile.dpi), offsetY: LB.dots(profile.offset_y_mm, profile.dpi) }); lab.url = lab.canvas.toDataURL('image/png'); cache.set(row.id, lab); }
+    for (let i = 0; i < copies; i++) out.push({ url: lab.url, w: lab.canvas.width, h: lab.canvas.height });
+  }
+  return out;
+}
+// Put the labels in a hidden sheet, make the page the size of one label row, and open the print box. Each picture is exactly dots/DPI inches wide.
+async function printSheet(images, profile) {
+  const across = profile.across, wIn = images[0].w / profile.dpi, hIn = images[0].h / profile.dpi, gapIn = profile.hgap_mm / 25.4;
+  const pageW = profile.width_mm * across + profile.hgap_mm * (across - 1);
+  const style = document.createElement('style'); style.id = 'printStyle';
+  style.textContent = `@page { size: ${pageW}mm ${profile.height_mm}mm; margin: 0 } @media print { #printSheet .lrow { width:${pageW}mm; height:${profile.height_mm}mm; gap:${gapIn}in } #printSheet img { width:${wIn}in; height:${hIn}in; } html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact } }`;
+  document.head.appendChild(style);
+  const sheet = $('printSheet'); sheet.innerHTML = '';
+  for (let i = 0; i < images.length; i += across) {
+    const row = document.createElement('div'); row.className = 'lrow';
+    for (const im of images.slice(i, i + across)) { const el = new Image(); el.src = im.url; row.appendChild(el); }
+    sheet.appendChild(row);
+  }
+  await Promise.all([...sheet.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
+  document.body.classList.add('printing');
+  await new Promise((resolve) => { const done = () => { window.removeEventListener('afterprint', done); resolve(); }; window.addEventListener('afterprint', done); setTimeout(() => window.print(), 50); });
+  document.body.classList.remove('printing'); sheet.innerHTML = ''; style.remove();
+}
+async function printPart(part) {
+  if (!part) return;
+  const { p, t } = { p: lbRun.profile, t: lbRun.template };
+  lbMsg(`Preparing ${fmtN(part.labels)} labels…`, true);
+  const images = labelCanvases(part, p, t);
+  await printSheet(images, p);
+  lbMsg('');
+  if (confirm(`Did all ${fmtN(part.labels)} labels of part ${part.no} print correctly?\n\nOK marks them as printed, so you can later print "only items with no label yet".`)) {
+    try { await api('api/labels/printed', { method: 'POST', body: { ids: part.rows.map((r) => r.row.id) } }); part.printed = true; } catch (e) { lbMsg(esc(e.message)); }
+  }
+  drawParts();
+}
+function downloadTspl(part) {
+  const { p, t } = { p: lbRun.profile, t: lbRun.template }, canv = new Map();
+  const bitmap = (it, lab, data) => { let c = canv.get(data.barcode); if (!c) { c = LBR.draw(lab, data, { logoImage: lbLogo }).canvas; canv.set(data.barcode, c); } return LBR.bitmapOf(c, it.x - (it.x - Math.max(0, it.x)), it.y, it.w, it.h); };
+  const bytes = LB.tspl(p, t, part.rows.map(({ row, copies }) => ({ data: dataOfRow(row), copies })), LBR.measure, bitmap);
+  downloadBytes(bytes, `tillo-labels-part-${part.no}.prn`, 'application/octet-stream');
+  lbMsg('Saved. Send this file to the printer exactly as it is (see the setup steps). It has not been tried on your printer yet: print one part first.', true);
+}
+// ---- test labels
+$('lbTest').onclick = async () => { const { p, t } = { p: lbCfg.profiles[lbSel.p], t: lbCfg.templates[lbSel.t] }; const lab = LB.layoutLabel(p, t, SAMPLE(), LBR.measure); const r = LBR.draw(lab, SAMPLE(), { logoImage: lbLogo, rotation: p.rotation, offsetX: LB.dots(p.offset_x_mm, p.dpi), offsetY: LB.dots(p.offset_y_mm, p.dpi) }); await printSheet([{ url: r.canvas.toDataURL(), w: r.canvas.width, h: r.canvas.height }], p); };
+function alignmentCanvas(p) {
+  const W = LB.dots(p.width_mm, p.dpi), H = LB.dots(p.height_mm, p.dpi), mm = p.dpi / 25.4, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000';
+  x.fillRect(0, 0, W, 2); x.fillRect(0, H - 2, W, 2); x.fillRect(0, 0, 2, H); x.fillRect(W - 2, 0, 2, H);                       // the exact edges of the label
+  for (let i = 1; i < p.width_mm; i++) x.fillRect(Math.round(i * mm), 2, 1, i % 10 === 0 ? 14 : i % 5 === 0 ? 10 : 5);            // a ruler along the top
+  for (let i = 1; i < p.height_mm; i++) x.fillRect(2, Math.round(i * mm), i % 10 === 0 ? 14 : i % 5 === 0 ? 10 : 5, 1);          // and down the side
+  x.fillRect(Math.round(W / 2) - 12, Math.round(H / 2), 24, 1); x.fillRect(Math.round(W / 2), Math.round(H / 2) - 12, 1, 24);   // crosshair
+  x.font = '700 14px sans-serif'; x.textBaseline = 'top'; x.fillText(`${p.width_mm}×${p.height_mm} mm  ${p.dpi} DPI`, 22, 20); x.font = '16px "Noto Sans Telugu", "Nirmala UI", sans-serif'; x.fillText('తెలుగు పరీక్ష', 22, 40);
+  const bc = TilloBarcode.layout('10000001', 2); for (const b of bc.bars) x.fillRect(b.x + Math.max(0, Math.round((W - bc.dots) / 2)), H - 62, b.w, 36);
+  LBR.blackWhite(x, W, H); return c;
+}
+$('lbGrid').onclick = async () => { const p = lbCfg.profiles[lbSel.p], c = alignmentCanvas(p); await printSheet([{ url: c.toDataURL(), w: c.width, h: c.height }], p); };
+$('lbPrn').onclick = () => { const p = lbCfg.profiles[lbSel.p], t = lbCfg.templates[lbSel.t], part = { no: 0, rows: [{ row: { id: 0, name: 'Test label', size: 'M', colour: 'Blue', sku: 'TEST-0001', price_paise: 99900, barcode: '10000001', qty: 1 }, copies: 1 }] }; lbRun = { ...(lbRun ?? {}), profile: p, template: t }; downloadTspl(part); };

@@ -174,6 +174,10 @@
   .thumbs { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; } .thumb { position:relative; width:84px; } .thumb img, .thumb .pdf { width:84px; height:84px; object-fit:cover; border-radius:10px; border:1px solid var(--line); display:grid; place-items:center; background:var(--soft); font-weight:700; }
   .thumb button { width:100%; min-height:44px; margin-top:4px; padding:4px; font-size:13px; }
   .zoomwrap { overflow:auto; max-height:70vh; touch-action:pan-x pan-y pinch-zoom; border:1px solid var(--line); border-radius:12px; background:#fff; } .zoomwrap img { display:block; width:100%; height:auto; }
+  #printSheet { display:none; }
+  @media print { body.printing > :not(#printSheet) { display:none !important; } body.printing #printSheet { display:block; } body.printing { padding:0 !important; background:#fff !important; margin:0; }
+    #printSheet .lrow { display:flex; break-after:page; page-break-after:always; overflow:hidden; } #printSheet img { display:block; image-rendering:pixelated; image-rendering:crisp-edges; flex:none; }
+    #printSheet .lrow:last-child { break-after:auto; page-break-after:auto; } }
   .choices { display:grid; gap:8px; }
   .choice { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:14px; padding:12px 14px; font:inherit; display:flex; flex-direction:column; gap:3px; min-height:44px; }
   .choice b { font-size:15px; } .choice span { font-size:13px; color:var(--muted); font-weight:400; }
@@ -281,6 +285,7 @@
       <div class="row"><strong id="pickCount">No labels chosen</strong><span class="chipset"><button class="ghost" id="pickAll" type="button">Select all shown</button><button class="ghost" id="pickClear" type="button" hidden>Clear</button></span></div>
       <div class="muted" id="pickNote" style="margin-top:4px">Tick "Print label" on a size, or select everything that matches your search.</div>
       <button class="primary" id="printSel" style="margin-top:10px" hidden>Print labels</button>
+      <button class="ghost" id="stkBarcodes" type="button" style="width:100%;margin-top:10px">Download barcodes of this list (Excel)</button>
     </div>
     <div id="list"></div>
     <button class="ghost" id="stkMore" type="button" hidden style="width:100%;margin-top:6px">Show more</button>
@@ -482,7 +487,7 @@
     </div>
     <div class="card" id="secCard"></div>
     <div data-admin>
-    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button><button class="ghost" id="openTax">Tax and prices</button><button class="ghost" id="openImport">Import from Excel</button></div>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button><button class="ghost" id="openTax">Tax and prices</button><button class="ghost" id="openImport">Import from Excel</button><button class="ghost" id="openLabels">Print labels</button></div>
     <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
     <h2 style="margin-top:24px">Shop details</h2>
     <p class="muted">These appear on every invoice.</p>
@@ -594,6 +599,51 @@
     <div id="imWork" hidden></div>
   </section>
 
+  <section id="labels" hidden>
+    <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
+    <h2>Print labels</h2>
+    <div id="lbMsg"></div>
+    <div class="card">
+      <label for="lbSource" style="margin-top:0">What to print</label>
+      <select id="lbSource"><option value="picked">The sizes I ticked on the Stock screen</option><option value="unprinted">Everything that has no label printed yet</option><option value="batch">One Excel import</option><option value="range">A range of barcode numbers</option></select>
+      <div id="lbBatchBox" hidden><label for="lbBatch">Which import</label><select id="lbBatch"></select></div>
+      <div id="lbRangeBox" class="grid2" hidden><div><label for="lbFrom">From barcode</label><input id="lbFrom" inputmode="numeric"></div><div><label for="lbTo">To barcode</label><input id="lbTo" inputmode="numeric"></div></div>
+      <div id="lbCatBox"><label for="lbCat">Only this category (optional)</label><select id="lbCat"><option value="">Every category</option></select></div>
+      <div class="grid2"><div><label for="lbQty">How many of each</label><select id="lbQty"><option value="one">One each</option><option value="stock">As many as in stock</option><option value="fixed">A fixed number</option></select></div><div id="lbFixedBox" hidden><label for="lbFixed">Number</label><input id="lbFixed" inputmode="numeric" value="1"></div></div>
+      <label for="lbTemplate">Label design</label><select id="lbTemplate"></select>
+      <div class="muted" id="lbSummary" style="margin-top:6px"></div>
+      <button class="primary cta" id="lbPrepare">Get the first part ready</button>
+    </div>
+    <div id="lbParts"></div>
+    <details id="lbDesign" style="margin-top:14px"><summary>Printer and label design</summary>
+      <div class="card"><div class="row"><strong>The printer and the label roll</strong></div>
+        <label for="lbProfile">Printer profile</label><select id="lbProfile"></select>
+        <div id="lbProfileForm"></div>
+        <div class="row" style="justify-content:flex-start;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="ghost" id="lbProfileNew" type="button">+ New profile</button><button class="ghost" id="lbProfileDel" type="button">Delete this profile</button></div></div>
+      <div class="card"><div class="row"><strong>What goes on the label</strong></div>
+        <label for="lbTpl">Design</label><select id="lbTpl"></select>
+        <div id="lbTplForm"></div>
+        <p class="muted">A thermal printer prints only black dots, with no grey. A "background" can only be a printed border, a dotted shade behind the price, or a light logo. A big solid black area wears the ribbon, so avoid it.</p>
+        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" id="lbTplNew" type="button">+ New design</button><button class="ghost" id="lbTplReset" type="button">Reset to the ready-made designs</button></div></div>
+      <div class="card"><strong>Preview, at the printer's real dots</strong><div id="lbWarn"></div><div id="lbPreview" style="margin-top:8px;overflow:auto;background:#fff;border:1px solid var(--line);padding:8px;text-align:center"></div>
+        <div class="muted" id="lbPreviewInfo"></div></div>
+      <label for="lbPart">Labels in one part</label><input id="lbPart" inputmode="numeric">
+      <button class="primary" id="lbSave">Save printer and label settings</button>
+    </details>
+    <details id="lbSetup" style="margin-top:10px"><summary>Printing setup: test labels and a checklist</summary>
+      <div class="card"><strong>Printing through the printer's Windows driver (the normal way)</strong>
+        <ol style="padding-left:20px;margin:8px 0"><li>Choose the label printer's driver as the printer.</li><li>Set the paper to a custom size equal to the label (for example 50 x 30 mm).</li><li>Set scale to 100% (no "fit to page").</li><li>Set margins to None.</li><li>Turn headers and footers off.</li></ol>
+        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" id="lbTest" type="button">Print a test label</button><button class="ghost" id="lbGrid" type="button">Print an alignment label</button><button class="ghost" id="lbPrn" type="button">Download a test file for the printer (TSPL)</button></div>
+        <p class="muted">The alignment label has a border at the exact edges of the label, rulers in millimetres, a crosshair, a barcode and a line of Telugu. If the border is cut off or moved, change "Fine offset" in the printer profile.</p></div>
+      <div class="card"><strong>Things to find out about your machines</strong><div style="overflow-x:auto"><table class="t"><tr><th>What</th><th>Why</th></tr>
+        <tr><td>Each label's width and height in mm (measure the sticker)</td><td>sets the page</td></tr><tr><td>Gap between labels, and the kind: gap, black mark, continuous, hang tag</td><td>feeding and calibration</td></tr>
+        <tr><td>Labels across the roll, and the gap between them</td><td>2 or 3 across</td></tr><tr><td>Label material, ribbon (wax, wax-resin, resin) and its width</td><td>smearing, darkness</td></tr>
+        <tr><td>Thermal transfer (ribbon) or direct thermal</td><td>darkness and speed</td></tr><tr><td>Windows version, USB or LAN, the printer's driver name</td><td>which way of printing works</td></tr>
+        <tr><td>Receipt paper (80 mm roll, 72 mm print), cash drawer, auto-cut</td><td>receipt layout</td></tr><tr><td>Scanner mode (USB, 2.4 GHz, Bluetooth) and whether it sends Enter</td><td>scanner listener</td></tr>
+        <tr><td>Do your items already have barcodes (EAN-13?)</td><td>import and printing</td></tr></table></div></div>
+    </details>
+  </section>
+
   <section id="done" hidden>
     <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
     <div id="doneBody"></div>
@@ -608,6 +658,10 @@
   <button data-tab="dues"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 8l2.2-3.4H16"/><circle cx="16.5" cy="14" r="1.2"/></svg></span><span>Dues</span></button>
   <button data-tab="shop"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg></span><span>More</span></button>
 </nav>
+<div id="printSheet" aria-hidden="true"></div>
+<script src="barcode.js"></script>
+<script src="labelengine.js"></script>
+<script src="labelrender.js"></script>
 <script src="vendor/zxing-library.min.js"></script>
 <script src="vendor/zxing-browser.min.js"></script>
 <script src="vendor/qrcode.js"></script>

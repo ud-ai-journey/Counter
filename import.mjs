@@ -5,6 +5,7 @@ import { tx } from './dbcore.mjs';
 import { Bad } from './billing.mjs';
 import * as catalog from './catalog.mjs';
 import * as taxes from './taxes.mjs';
+import { itemFilter } from './stock.mjs';
 import './public/importcheck.js';
 
 const I = globalThis.TilloImport;
@@ -187,7 +188,11 @@ export function exportPage(db, opts, hideCost = false) {
   const where = ['i.active = 1', 'i.id > ?'], args = [after];
   if (opts.batch) { where.push('i.import_batch_id = ?'); args.push(Number(opts.batch)); }
   if (opts.unprinted === '1') where.push('i.labels_printed_at is null');
-  const rows = db.prepare(`select i.id, p.style_code, p.name, p.category, i.kind, i.size, i.colour, i.price_paise, p.gst_rate, p.hsn, i.last_cost_paise, i.qty, i.barcode, i.sku
+  { const f = itemFilter({ q: opts.q, category: opts.category, status: opts.status }); where.push(...f.where); args.push(...f.args); }
+  if (opts.barcode_from) { where.push('i.barcode >= ?'); args.push(String(opts.barcode_from)); }
+  if (opts.barcode_to) { where.push('i.barcode <= ?'); args.push(String(opts.barcode_to)); }
+  if (opts.ids) { where.push('i.id in (select value from json_each(?))'); args.push(JSON.stringify(String(opts.ids).split(',').map(Number).filter(Number.isInteger).slice(0, 500))); }
+  const rows = db.prepare(`select i.id, p.style_code, p.name, p.category, i.kind, i.size, i.colour, i.price_paise, p.gst_rate, p.hsn, i.last_cost_paise, i.qty, i.barcode, i.sku, i.labels_printed_at
     from items i join products p on p.id = i.product_id where ${where.join(' and ')} order by i.id limit ?`).all(...args, limit + 1);
   const page = rows.slice(0, limit);
   return { rows: page.map((r) => ({ ...r, ...(hideCost ? { last_cost_paise: undefined } : {}) })), next: rows.length > limit ? page[page.length - 1].id : null };
