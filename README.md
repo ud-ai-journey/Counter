@@ -108,13 +108,51 @@ variables set in `public/theme.js`; adding a theme is one entry there and one li
 (a test fails if the two lists disagree, or if any theme has text that is hard to read).
 The home-screen name and colour follow the shop (`/manifest.webmanifest`).
 
+## Going back (installed home-screen app)
+
+The installed app has no browser back button or address bar, so the app keeps its own screen history (`public/nav.js`). Every screen change adds a history entry, so the Android back button, the iPhone edge-swipe and the **Back** bar at the top of every screen that is not a bottom tab all do the same thing: return to the screen you came from. At the first screen (Home for admins, Bill for billers) Back leaves the app as normal. A reload keeps the screen you were on; the camera screen and the success screens fall back to their parent if their details are gone.
+
+- Things that were small links ("Print labels", "View invoice") are now **success screens** after saving a product, bill, order, return, delivery or supplier bill: a summary, then big buttons.
+- Invoice, credit note, job sheet and label pages open in the same window with a **Back / Print** bar (`public/pagebar.js`). An invoice link opened from WhatsApp never shows the bar: only links the app builds carry `?from=app`. Only addresses outside the app (WhatsApp, fawlabs.in) open in a new window.
+- Tests: `test/browser-nav.test.mjs` drives a real Chrome (set `CHROME_PATH` if it is not in the usual place; the tests skip without Chrome).
+
+## Catalogue: categories, style codes, SKUs, sizes
+
+- **Categories** are a list the admin manages (More → Categories): add, rename (the products follow), hide, reorder, and a default HSN. The first time a shop gets this, the categories it had typed become the list and the usual boutique categories are added. `products.category` keeps the name as text, so reports do not change.
+- **Style code** (per product, e.g. `KUR-0012`) is suggested from the category's letters and the next number; **SKU** (per size and colour, e.g. `KUR-0012-M-BLU`) is built from it. Both are unique and editable by the admin; old items got one when the shop was upgraded. The 8-digit barcode is still what is scanned.
+- **Add product** takes sizes (and colours) typed with commas and shows one row per size with its own price, quantity and SKU. Each row gets its own barcode. A row holding "M, L, Free" is refused by the server.
+
+## Stock at scale
+
+- `GET /api/stock` is one card per product, 40 at a time, with `q`, `category`, `status` (`in`, `low`, `out`), `sort` and `offset`; `GET /api/stock/:id` gives its sizes; `GET /api/items` is the one-page-at-a-time item list used by pickers (never more than 100 rows).
+- **Search** uses `items.search` (lower-case name, category, style code, size, colour, barcode, SKU) with an SQLite FTS5 *trigram* index (`items_fts`), kept in step by triggers. Any 3 letters inside a word match. One or two letter words match a size or colour exactly ("M", "XL"), or the start of a word once a longer word is given ("kurti 07"). FTS5 with the trigram tokenizer was checked on Node's SQLite and in Cloudflare's local runtime (workerd); it is not separately verified on the live Cloudflare service.
+- **Low** means a many-of-the-same size with 1 to 3 left (`LOW_STOCK` in `stock.mjs`). Labels: "select all shown" stops at 300; one print job at 1,000 labels.
+- Try a big shop: `node tools/seed-large.mjs data/scratch-large.db` (50,000 items), `node tools/measure-large.mjs`, and `TILLO_BIG=1 node --test e2e/worker.test.mjs` for the Cloudflare runtime.
+- The backup is fetched in slices of about 80 KB (`/api/backup-parts`, `/api/backup-part`) and put together on the phone; `/api/backup.json` still works for small shops and refuses big ones.
+
+## GST rules and prices (More → Tax and prices)
+
+Nothing is switched on by default: every existing product keeps its fixed rate and all work keeps the one rate it had.
+- **Price steps** (`gst_rules`, `gst_slabs`): "up to ₹2,500 a piece: 5%, above: 18%". The rate comes from the item's **shelf price (with GST, before any bill discount)**, so different sizes of one product can have different rates. A shop-wide default and a different rule per category are possible; a product can be set to a fixed rate instead. The clothes template (5% up to ₹2,500, 18% above) is from CBIC Notification 9/2025-Central Tax (Rate) dated 17 Sep 2025, in force from 22 Sep 2025 (HS 61 and 62); the screen says to ask the accountant.
+- **Work**: GST % and SAC code per kind (stitching, embroidery, alteration, other) in `service_rates`.
+- Every bill line keeps the rate and HSN/SAC it was made with, so changing a rule never changes an old invoice. Rounding and discount sharing are unchanged (`money.mjs`).
+- Admin only: change all sizes of a product (`POST /api/products/:id/prices`) and raise or lower a category by a percentage (`POST /api/categories/:id/raise-prices`).
+
+## Photos of supplier bills
+
+Buy → "Add a photo of the supplier's bill" (up to 6 photos or PDFs per bill, from camera or gallery); later from Dues → I owe suppliers, the 📎 button opens, downloads, removes or adds. The phone shrinks each photo first (longest side about 1600 px, JPEG, under about 500 KB).
+- Stored inside the shop's own database (`purchase_files`), not a paid service. The server checks the real file signature (JPEG, PNG, WebP or `%PDF-`; never SVG or HTML), 1.5 MB per file (a Cloudflare row is 2 MB at most), 6 per bill, and serves it back with a type chosen from what it checked, `nosniff` and `private, no-store`, to signed-in admins only (`GET /api/purchases/:id/files/:fileId`).
+- Only this upload route accepts a body over 1 MB (`MAX_UPLOAD`, 2.2 MB); it still must be JSON from the same site. Uploads and removals are in the Activity log. Cancelling a supplier bill keeps its photos.
+- The JSON backup lists the photos without their bytes (it would be huge); the database copy made by `npm run backup` includes them. More shows the storage they use.
+- **Growth path:** if receipts ever outgrow the 5 GB database limit, move the bytes to Cloudflare R2 and keep `purchase_files` as the index. Not built.
+
 ## Money and tax rules (so nobody has to guess)
 
 - Money is stored as whole **paise**, never as decimals.
 - Shelf prices include GST. Tax is split out per line; odd paise go to SGST.
 - Invoice numbers run `PREFIX/26-27/00001`, in order within each financial year. Bills are never edited, only cancelled
   (and not once they have a return). Returns make credit notes `CN/26-27/00001`.
-- GST rates and the stitching service rate/SAC are **placeholders until an accountant confirms them.** The GST
+- GST rates, the price steps and the SAC codes are **placeholders until an accountant confirms them.** The GST
   summary is a working summary, not a GST return.
 
 ## Security notes

@@ -128,3 +128,22 @@ test('every screen fits a 320px phone with no sideways scrolling', { skip }, asy
   assert.deepEqual(bad, []);
   await page.close();
 });
+
+test('the screens with real content in them also fit a 320px phone: a bill list, stock with sizes open, a six-row price grid, a success screen, the tax screen', { skip }, async () => {
+  const s = await boot();
+  await s.call('POST', '/api/products', { name: 'A very long product name for a cotton kurti with embroidery', category: 'Kurti', variants: ['XXL', 'XL', 'L', 'M', 'S', 'Free'].map((z) => ({ size: z, colour: 'Dark green', price: 12999.5, qty: 120 })) });
+  const page = await openApp(s, s.ownerCookie, { width: 320, height: 640 });
+  const over = async (what) => { await new Promise((r) => setTimeout(r, 400)); const n = await page.eval(`document.documentElement.scrollWidth - document.documentElement.clientWidth`); assert.ok(n <= 0, `${what} is ${n}px too wide`); };
+  await page.eval(`(async () => { show('bill'); for (const code of ['10000001', '10000002']) { const item = await api('api/lookup?code=' + code); cart = TilloCart.addItem(cart, item).cart; } renderCart(); })()`);
+  await over('the bill with items');
+  await page.eval(`show('stock')`); await page.waitFor(`document.querySelector('[data-open]')`, 'stock'); await page.eval(`document.querySelectorAll('[data-open]')[1].click()`);
+  await page.waitFor(`document.querySelector('.sizes .var')`, 'sizes'); await over('stock with sizes open');
+  await page.eval(`openAdd()`); await page.waitFor(`document.querySelectorAll('#pCat option').length > 5`, 'add');
+  await page.eval(`(() => { const e = document.getElementById('pSizes'); e.value = 'XXS, XS, S, M, L, XL, XXL'; e.dispatchEvent(new Event('input')); const c = document.getElementById('pColours'); c.value = 'Dark green, Off white'; c.dispatchEvent(new Event('input')); })()`);
+  await over('the price grid');
+  await page.eval(`showDone({ parent: 'stock', title: 'Cotton kurti with a very long name saved', html: '<div class="card donelist"><div class="row"><span>XXL · Dark green<div class="muted">Barcode 10000001 · KUR-0001-XXL-DAR</div></span><strong>₹12,999.50</strong></div></div>', actions: [{ label: 'Print labels', href: 'labels.html', cta: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] })`);
+  await over('a success screen');
+  await page.eval(`show('tax')`); await page.waitFor(`document.getElementById('taxGoods').innerHTML.length > 10`, 'tax'); await over('tax and prices');
+  await page.eval(`document.getElementById('taxTemplate')?.click()`); await page.waitFor(`document.querySelector('[data-rule]')`, 'a rule'); await over('tax with a rule');
+  await page.close();
+});

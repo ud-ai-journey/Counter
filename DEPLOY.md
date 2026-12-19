@@ -117,9 +117,10 @@ real iPhone yet: do that first thing after deploying.
 2. **Free-plan limits.** Durable Object SQLite on the free plan allows 100,000 rows written and 5 million rows read per day
    across the account, and 5 GB of storage. Measured locally, one bill writes about 12 rows and reads about 35, so roughly
    8,000 bills a day. Past that, writes fail until the next day (00:00 UTC), so move to the paid plan before you grow into it.
-3. **Backups.** More → "Download a full backup" saves everything as one file. Do it regularly until you automate it.
+3. **Backups.** More → "Download a full backup" saves everything as one file (fetched in small parts, so it works for big shops too; supplier-bill photos are listed but not inside it, they stay in the database). Do it regularly until you automate it.
    Cloudflare can also rewind a shop's database to any moment in the last 30 days (point-in-time recovery, which does not work in the local test runtime). I have **not** built a restore button for it, so using it today means writing a few lines against Cloudflare's API; the downloaded backup file is the safer habit until that is built.
-4. **Watch it.** `npx wrangler tail` shows live errors. Observability is already switched on.
+4. **Supplier-bill photos and big shops.** Photos are stored in the shop's database (1.5 MB each, 6 per bill; More shows the total). They count toward the 5 GB limit, and every photo upload writes one large row, so the free plan's 100,000 rows written a day is not a concern for them. Search keeps a trigram index (`items_fts`): creating an item writes a few more index rows than before. A 50,000-item import in one day will reach the free plan's write limit; spread it over days or use the paid plan. After deploying, the first request upgrades the live database (categories, style codes, SKUs, search words and index are made once; nothing about bills, prices or stock changes). Take a backup first.
+5. **Watch it.** `npx wrangler tail` shows live errors. Observability is already switched on.
 
 ## Many shops
 

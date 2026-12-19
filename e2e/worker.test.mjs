@@ -289,3 +289,31 @@ test('on Cloudflare: receipts keep their bytes exactly, stock search and paging 
   await worker.stop();
   worker = await startWorker({}, state);   // back to the shared state for any later test
 });
+
+// Opt-in (it takes a few minutes): a shop with 50,000 items inside the real Cloudflare runtime, and how long each everyday screen takes.
+//   TILLO_BIG=1 node --test e2e/worker.test.mjs
+test('on Cloudflare: a 50,000-item shop (TILLO_BIG=1)', { timeout: 1500000, skip: process.env.TILLO_BIG ? false : 'set TILLO_BIG=1 to run' }, async () => {
+  const { measure, table } = await import('../tools/measure-large.mjs');
+  await worker?.stop();
+  worker = await startWorker({}, mkdtempSync(join(tmpdir(), 'tillo-e2e-big-')));
+  const o = browser(worker.base);
+  await o.post('/api/auth/setup', { shop_name: 'Big', name: 'O', username: 'owner', password: 'correct horse' });
+  const words = ['Cotton', 'Rayon', 'Silk', 'Printed', 'Embroidered', 'Chanderi'], cats = ['Kurti', 'Blouse', 'Dress', 'Lehenga'], cols = ['Red', 'Blue', 'Green', 'Maroon', 'Navy', 'Pink'], sizes = ['S', 'M', 'L', 'XL', 'XXL', '38', '40', '42'];
+  const t0 = Date.now(); let made = 0, p = 0;
+  while (made < 50000) {
+    const n = Math.min(100, 50000 - made), per = 8;
+    for (let k = 0; k * per < n; k++) {
+      const res = await o.post('/api/products', { name: `${words[p % 6]} ${cats[p % 4].toLowerCase()} ${++p}`, category: cats[p % 4], variants: sizes.map((z, i) => ({ size: z, colour: cols[p % 6], price: 500 + i * 50, qty: (p + i) % 9 })) });
+      if (res.status !== 201) throw new Error(JSON.stringify(res.data));
+      made += per;
+    }
+  }
+  console.log(`seeded ${made} items in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  for (let b = 0; b < 300; b++) await o.post('/api/bills', { client_key: 'b' + b, lines: [{ item_id: 1 + b * 7, qty: 1 }], payments: [{ method: 'cash', amount: 500 }] });
+  const call = async (path) => { const s = performance.now(); const r = await fetch(worker.base + path, { headers: { cookie: o.cookie } }); const body = await r.arrayBuffer(); return { status: r.status, bytes: body.byteLength, ms: performance.now() - s }; };
+  const rows = await measure(call);
+  console.log('\nCLOUDFLARE RUNTIME (wrangler dev, local), 50,000 items, 300 bills\n' + table(rows));
+  assert.ok(rows.filter((r) => r.status === 200).every((r) => r.bytes < 100 * 1024), 'no response over 100 KB');
+  await worker.stop();
+  worker = await startWorker({}, state);
+});
