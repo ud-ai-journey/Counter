@@ -51,6 +51,12 @@ export class Page {
   standalone() { return this.send('Emulation.setEmulatedMedia', { features: [{ name: 'display-mode', value: 'standalone' }] }); }
   // choose a file in a file box, as if the person had picked it
   async setFiles(selector, files) { const { root } = await this.send('DOM.getDocument'); const { nodeId } = await this.send('DOM.querySelector', { nodeId: root.nodeId, selector }); await this.send('DOM.setFileInputFiles', { nodeId, files }); }
+  // real key presses, `gap` ms apart (a scanner is about 5 ms, a person over 100); `end` is a key like Enter pressed after
+  async keys(text, { gap = 5, end = null } = {}) {
+    const press = async (key, text) => { await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text, unmodifiedText: text }); await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key }); };
+    for (const ch of text) { await press(ch, ch); if (gap) await new Promise((r) => setTimeout(r, gap)); }
+    if (end) await press(end, end === 'Enter' ? '\r' : undefined);
+  }
   cookie(name, value, url) { return this.send('Network.setCookie', { name, value, url }); }
   async goto(url) { const loaded = this.once('Page.loadEventFired'); await this.send('Page.navigate', { url }); await loaded; }
   once(event) { return new Promise((res) => { const prev = this.ws.onmessage; this.ws.onmessage = (m) => { prev(m); const d = JSON.parse(m.data); if (d.method === event) { this.ws.onmessage = prev; res(d.params); } }; }); }

@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'labels', 'done'];
+const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'labels', 'scantest', 'done'];
 const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax', 'receipts', 'import', 'labels'];
-const NAV_OF = { labels: 'shop', import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { labels: 'shop', import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const NAV_OF = { scantest: 'shop', labels: 'shop', import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { scantest: 'shop', labels: 'shop', import: 'shop', receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -31,7 +31,7 @@ const parentOf = (tab) => (tab === 'done' ? doneSpec?.parent : PARENT[tab]);
 const nav = TilloNav.createNav({
   history, location, tabs: TABS, rootOf: rootScreen, parentOf,
   allowed: (tab) => isAdmin() || !ADMIN_ONLY.includes(tab),
-  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts' && tab !== 'import' && tab !== 'labels'), // a reload cannot reopen the camera by itself
+  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts' && tab !== 'import' && tab !== 'labels' && tab !== 'scantest'), // a reload cannot reopen the camera by itself
   onShow: render,
 });
 const show = (tab, opts) => nav.go(tab, opts);
@@ -62,6 +62,7 @@ function render(tab) {
   if (tab === 'receipts') drawReceipts();
   if (tab === 'import') loadImport();
   if (tab === 'labels') loadLabelsScreen();
+  if (tab === 'scantest') $('stClear').click();
   if (tab === 'done') drawDone();
   window.scrollTo(0, 0);
 }
@@ -2116,3 +2117,53 @@ $('rcFile').onclick = () => {
   downloadBytes(TilloReceipt.escpos(canvas, cfg), 'tillo-receipt-test.bin', 'application/octet-stream');
   lbMsg('Saved. Send this file to the receipt printer as raw data. It has not been tried on your printer yet.', true);
 };
+
+
+// ================= SCANNER (a barcode gun that types like a keyboard) =================
+// Works on Bill, Stock, Returns and Buy without tapping a box first. A scan is told from typing by speed (scanner.js); the camera has its own path.
+let flashTimer;
+function flash(text, kind = 'ok') {
+  const f = $('flash'); f.textContent = text; f.className = `flash on ${kind === 'ok' ? '' : 'warn'}`;
+  clearTimeout(flashTimer); flashTimer = setTimeout(() => { f.className = 'flash'; }, 2200);
+  if (kind === 'ok') { navigator.vibrate?.(60); beep(); } else navigator.vibrate?.([40, 60, 40]);
+}
+async function onScanned(code) {
+  const screen = nav.current();
+  try {
+    if (screen === 'bill') { const r = addToCart(await fetchItem(code)); flash(r.kind === 'added' ? r.text + (r.warn ? ' · ' + r.warn : '') : r.text, r.kind === 'added' ? 'ok' : 'warn'); }
+    else if (screen === 'scan') { onDetect(code); }
+    else if (screen === 'stock') { $('q').value = code; flash('Looking for ' + code); loadStock(); }
+    else if (screen === 'buy') {
+      const item = await fetchItem(code);
+      const line = buyLines.find((l) => l.item.id === item.id);
+      if (line) { if (item.kind === 'variant') line.qty++; } else buyLines.push({ item, qty: 1, cost: item.last_cost_paise ? String(item.last_cost_paise / 100) : '', rate: String(item.gst_rate) });
+      renderBuyLines(); flash(`Added to the supplier bill: ${TilloCart.label(item)}`);
+    } else if (screen === 'returns') {
+      if (rtBill && rtMode === 'exchange') { const item = await fetchItem(code); const line = rtNew.find((l) => l.item.id === item.id); if (line) { if (item.kind === 'variant') line.qty++; } else rtNew.push({ item, qty: 1 }); renderNewLines(); flash(`New item: ${TilloCart.label(item)}`); }
+      else { $('rtQ').value = code; searchBills(); flash('Looking for ' + code); }
+    }
+  } catch (e) { flash(/barcode/i.test(e.message) ? `No item has this barcode: ${code}` : e.message, 'warn'); }
+}
+TilloScanner.listen((code) => onScanned(code), { isActive: () => ['bill', 'stock', 'returns', 'buy'].includes(nav.current()) });
+// ---- the scanner test page
+let stEvents = [], stTimer;
+document.addEventListener('keydown', (e) => {
+  if (nav.current() !== 'scantest') return;
+  e.preventDefault();
+  if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+  stEvents.push({ key: e.key, t: performance.now() }); clearTimeout(stTimer);
+  const raw = stEvents.map((x) => (x.key.length === 1 ? x.key : `[${x.key}]`)).join('');
+  $('stResult').innerHTML = `<div class="muted">Receiving… <code>${esc(raw)}</code></div>`;
+  stTimer = setTimeout(showScanTest, e.key === 'Enter' || e.key === 'Tab' ? 150 : 700);
+}, true);
+function showScanTest() {
+  const a = TilloScanner.analyze(stEvents);
+  $('stResult').innerHTML = `<div class="row"><strong>${a.recognized ? '✓ Tillo takes this as a scan' : '✗ Tillo takes this as typing'}</strong><span class="tag ${a.recognized ? '' : 'lime'}">${a.recognized ? 'scan' : 'not a scan'}</span></div>
+    <div class="key" style="margin-top:8px">${esc(a.text) || '(nothing)'}</div>
+    <div class="row muted" style="margin-top:8px"><span>Characters</span><strong>${a.count}</strong></div><div class="row muted"><span>Time between keys (average, slowest)</span><strong>${a.avg_gap} ms, ${a.max_gap} ms</strong></div>
+    <div class="row muted"><span>Ends with</span><strong>${a.suffix === 'none' ? 'nothing' : a.suffix}</strong></div>
+    <div class="msg ${a.recognized ? 'ok' : ''}" style="margin-top:8px">${esc(a.advice)}</div>`;
+  stEvents = [];
+}
+$('stClear').onclick = () => { stEvents = []; clearTimeout(stTimer); $('stResult').innerHTML = '<div class="muted">Waiting for a scan…</div>'; };
+$('openScanTest').onclick = () => show('scantest');
