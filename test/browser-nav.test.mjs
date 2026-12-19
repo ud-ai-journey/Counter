@@ -1,47 +1,10 @@
-// Back-button behaviour, checked in a real Chrome acting like an installed phone app (narrow screen, "standalone" display mode, no browser back button).
-// The test skips itself on a computer without Chrome.
-import test, { after } from 'node:test';
+// Back-button behaviour, checked in a real Chrome (narrow screen, no browser back button or address bar, like an installed phone app).
+// Headless Chrome cannot pretend to be display-mode: standalone, but it has no back button either, which is the part that matters:
+// the only ways back are the page's own history and the in-app Back. The test skips itself on a computer without Chrome.
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openDb } from '../db.mjs';
-import { createServer } from '../server.mjs';
-import { launchChrome, chromePath } from '../tools/cdp.mjs';
-
-const skip = chromePath() ? false : 'Chrome is not installed here';
-let chrome; const closers = [];
-after(async () => { for (const c of closers) await c(); await chrome?.close(); });
-
-async function boot() {
-  const db = openDb(':memory:');
-  const server = createServer(db);
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  closers.push(() => new Promise((r) => { server.close(r); server.closeAllConnections(); }));
-  const call = async (method, path, body, cookie) => {
-    const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
-    return { res, data: await res.json().catch(() => null), cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
-  };
-  const owner = await call('POST', '/api/auth/setup', { name: 'Owner', username: 'owner', password: 'correct horse', shop_name: 'Test Boutique' });
-  const ck = owner.cookie;
-  await call('POST', '/api/users', { name: 'Priya', username: 'priya', password: 'blouse-2026', role: 'biller' }, ck);
-  const priya = await call('POST', '/api/auth/login', { username: 'priya', password: 'blouse-2026' });
-  const item = (await call('POST', '/api/products', { name: 'Silk saree', kind: 'variant', variants: [{ price: 2000, qty: 5, size: 'Free', colour: 'Red' }] }, ck)).data[0];
-  const bill = (await call('POST', '/api/bills', { client_key: 'k1', lines: [{ item_id: item.id, qty: 1 }], payments: [{ method: 'cash', amount: 2000 }] }, ck)).data;
-  return { base, ownerCookie: ck, billerCookie: priya.cookie, bill, item };
-}
-const visible = (page) => page.eval(`[...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id).join(',')`);
-
-async function openApp(s, cookie, size) {
-  chrome ??= await launchChrome();
-  const page = await (await chrome.newPage()).init(size);
-  // Headless Chrome cannot pretend to be display-mode: standalone, but it has no back button or address bar either, which is the part that matters:
-  // the only ways back are the page's own history and the in-app Back. (See the report: the real home-screen check must be done on a phone.)
-  await page.goto(s.base + '/welcome'); // a page to come from, so Back from the app's first screen has somewhere to go
-  await page.cookie('tillo_sid', cookie.split('=')[1], s.base);
-  await page.goto(s.base + '/');
-  await page.waitFor(`typeof nav !== 'undefined' && nav.current()`, 'the app to start');
-  return page;
-}
+import { skip, boot, visible, openApp } from './helpers/browser.mjs';
 
 test('every screen that is not a bottom tab has a Back button, and Back (the button and the phone) returns to the screen you came from', { skip }, async () => {
   const s = await boot();
