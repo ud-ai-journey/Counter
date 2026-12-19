@@ -317,3 +317,21 @@ test('on Cloudflare: a 50,000-item shop (TILLO_BIG=1)', { timeout: 1500000, skip
   await worker.stop();
   worker = await startWorker({}, state);
 });
+
+// Opt-in: the whole 50,000-row spreadsheet import inside the Cloudflare runtime, with the database rows each chunk really wrote.
+//   node tools/make-large-import.mjs && TILLO_BIG=1 node --test --test-name-pattern="50,000-row" e2e/worker.test.mjs
+test('on Cloudflare: a 50,000-row spreadsheet import (TILLO_BIG=1)', { timeout: 1500000, skip: process.env.TILLO_BIG ? false : 'set TILLO_BIG=1 to run' }, async () => {
+  const { measureImport } = await import('../tools/measure-import.mjs');
+  const { DEFAULT_CATEGORIES } = await import('../catalog.mjs');
+  await worker?.stop();
+  worker = await startWorker({}, mkdtempSync(join(tmpdir(), 'tillo-e2e-import-')));
+  const o = browser(worker.base);
+  await o.post('/api/auth/setup', { shop_name: 'Big', name: 'O', username: 'owner', password: 'correct horse' });
+  const call = async (method, path, body) => { const r = await o.call(method, path, body); return { status: r.status, data: r.data }; };
+  const out = await measureImport({ call, categories: DEFAULT_CATEGORIES, file: join(root, 'data/large-import.xlsx'), chunk: Number(process.env.CHUNK || 250) });
+  console.log('\nCLOUDFLARE RUNTIME (wrangler dev, local):\n', JSON.stringify(out, null, 1));
+  const lim = (await o.get('/api/import/limits')).data;
+  console.log('import budget after:', JSON.stringify(lim));
+  assert.ok(out.items > 49000);
+  await worker.stop(); worker = await startWorker({}, state);
+});

@@ -66,6 +66,7 @@ export const SCHEMA = `
       rows_done integer not null default 0,
       chunks_total integer not null default 0,
       fingerprint text not null default '',
+      chunk_rows integer not null default 250,  -- how many rows a chunk holds; kept so a resume cuts the file the same way
       status text not null default 'running',   -- running, paused, done, stopped, undoing, undone
       products integer not null default 0,
       items integer not null default 0,

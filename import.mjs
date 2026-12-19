@@ -10,7 +10,7 @@ import './public/importcheck.js';
 const I = globalThis.TilloImport;
 export const MAX_CHUNK_ROWS = 500;
 // Database rows written per imported size, measured in Cloudflare's runtime (see e2e test and README). Used for the "this import writes about N rows" estimate.
-export const WRITES_PER_ITEM = 14;
+export const WRITES_PER_ITEM = 7;   // 6.9 measured (344,666 rows for 49,996 items, products and every index entry included)
 export const FREE_DAILY_WRITES = 100_000;
 export const FREE_IMPORT_SHARE = 90_000;   // an import stops at this many writes a day on the Free plan, leaving room for the shop's own work
 
@@ -21,7 +21,7 @@ const put = (db, k, v) => db.prepare('insert into settings (key, value) values (
 export function limits(db, now = Date.now()) {
   const plan = setting(db, 'cf_plan') === 'paid' ? 'paid' : 'free';
   const used = setting(db, 'import_writes_day') === today(now) ? Number(setting(db, 'import_writes_today') || 0) : 0;
-  return { plan, writes_per_item: WRITES_PER_ITEM, daily_budget: plan === 'paid' ? null : FREE_IMPORT_SHARE, used_today: used, left_today: plan === 'paid' ? null : Math.max(FREE_IMPORT_SHARE - used, 0), chunk_rows: 250 };
+  return { plan, writes_per_item: WRITES_PER_ITEM, daily_budget: plan === 'paid' ? null : FREE_IMPORT_SHARE, used_today: used, left_today: plan === 'paid' ? null : Math.max(FREE_IMPORT_SHARE - used, 0), chunk_rows: plan === 'paid' ? 250 : 100 }; // 100 rows a request keeps each one near 10 ms on the Free plan (measured: README)
 }
 const addWrites = (db, n, now) => { const day = today(now); const cur = setting(db, 'import_writes_day') === day ? Number(setting(db, 'import_writes_today') || 0) : 0; put(db, 'import_writes_day', day); put(db, 'import_writes_today', cur + n); };
 
@@ -33,8 +33,8 @@ export function startBatch(db, body, user, now = Date.now()) {
   const file = String(body.file_name ?? '').replace(/[^\w .()-]/g, '').slice(0, 80) || 'stock.xlsx';
   const total = Number(body.rows_total), chunks = Number(body.chunks_total);
   if (!Number.isInteger(total) || total < 1 || total > 200000 || !Number.isInteger(chunks) || chunks < 1 || chunks > 2000) throw new Bad('That file has no rows to import, or too many (200,000 at most).');
-  const id = Number(db.prepare('insert into import_batches (file_name, rows_total, chunks_total, fingerprint, created_by, updated_at) values (?,?,?,?,?,?)')
-    .run(file, total, chunks, String(body.fingerprint ?? '').slice(0, 80), user?.id ?? null, new Date(now).toISOString().slice(0, 19).replace('T', ' ')).lastInsertRowid);
+  const id = Number(db.prepare('insert into import_batches (file_name, rows_total, chunks_total, fingerprint, chunk_rows, created_by, updated_at) values (?,?,?,?,?,?,?)')
+    .run(file, total, chunks, String(body.fingerprint ?? '').slice(0, 80), Math.min(Math.max(Number(body.chunk_rows) || 250, 10), MAX_CHUNK_ROWS), user?.id ?? null, new Date(now).toISOString().slice(0, 19).replace('T', ' ')).lastInsertRowid);
   return getBatch(db, id);
 }
 

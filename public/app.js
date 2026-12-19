@@ -1833,7 +1833,7 @@ function drawPreview(more = 0) {
   const errors = r.problems.filter((p) => p.level === 'error'), warns = r.problems.filter((p) => p.level === 'warn');
   const st = { products: new Set(valid.map((x) => x.group)).size, variants: valid.length, pieces: valid.reduce((a, x) => a + x.qty, 0) };
   const value = valid.reduce((a, x) => a + (x.price_paise ?? Math.round((x.price_excl_paise ?? 0) * (1 + (x.gst ?? 5) / 100))) * x.qty, 0);
-  const lim = imLimits, perItem = lim.writes_per_item, est = valid.length * perItem + st.products * 3;
+  const lim = imLimits, perItem = lim.writes_per_item, est = valid.length * perItem;
   const days = lim.plan === 'free' ? Math.max(1, Math.ceil(est / (lim.daily_budget || 1))) : 1;
   const unknown = Object.entries(r.unknown_categories);
   const fatal = r.problems.some((p) => p.row === 1 && p.level === 'error');
@@ -1866,13 +1866,13 @@ function drawPreview(more = 0) {
 }
 
 async function runImport() {
-  const valid = imState.valid, chunks = TilloImport.chunkRows(valid, 250);
-  const fp = `${imState.file.name}|${imState.check.total_rows}|${valid.length}`;
-  let batch;
+  const valid = imState.valid, fp = `${imState.file.name}|${imState.check.total_rows}|${valid.length}`;
+  let batch, chunkSize = imLimits.chunk_rows;
   try {
-    if (imResume) { batch = await api(`api/import/${imResume}`); if (batch.fingerprint !== fp) { imResume = null; return imSay('That is not the same file as the one that was paused. Choose the same file, or cancel and start a new import.'); } batch = await api(`api/import/${batch.id}/resume`, { method: 'POST', body: {} }); }
-    else batch = await api('api/import/start', { method: 'POST', body: { file_name: imState.file.name, rows_total: valid.length, chunks_total: chunks.length, fingerprint: fp } });
+    if (imResume) { batch = await api(`api/import/${imResume}`); chunkSize = batch.chunk_rows; if (batch.fingerprint !== fp) { imResume = null; return imSay('That is not the same file as the one that was paused. Choose the same file, or cancel and start a new import.'); } batch = await api(`api/import/${batch.id}/resume`, { method: 'POST', body: {} }); }
+    else batch = await api('api/import/start', { method: 'POST', body: { file_name: imState.file.name, rows_total: valid.length, chunks_total: TilloImport.chunkRows(valid, chunkSize).length, fingerprint: fp, chunk_rows: chunkSize } });
   } catch (err) { return imSay(esc(err.message)); }
+  const chunks = TilloImport.chunkRows(valid, chunkSize);
   imResume = null; imLimits = await api('api/import/limits');
   imRun = { stop: false, started: Date.now(), done: new Set(batch.chunks), batch, items: batch.items, products: batch.products, skipped: [], skippedCount: batch.skipped, written: 0, rowsDone: batch.rows_done };
   const t0 = Date.now(), startRows = batch.rows_done;
