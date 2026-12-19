@@ -227,6 +227,8 @@ export const SECTIONS = [
           'కావాలంటే <b>Supplier\'s printed bill total</b> టైప్ చేయండి. అది మీ ఐటెమ్స్‌తో సరిపోతుందో యాప్ సరిచూస్తుంది.',
           '<b>Paid now</b> కింద క్యాష్, UPI, కార్డ్ లేదా బ్యాంక్ ట్రాన్స్‌ఫర్ ద్వారా ఎంత చెల్లించారో టైప్ చేయండి. చెల్లించనిది మీరు ఇవ్వాల్సిన బాకీగా నమోదవుతుంది.',
           '<b>Save supplier bill</b> నొక్కండి. స్టాక్ వెంటనే పెరుగుతుంది.'] },
+      { k: 'tip', en: 'Keep the supplier\'s bill as a photo: tap <b>Add a photo of the supplier\'s bill</b> before you save (up to 6, from the camera or the gallery). Later, on <b>Dues</b> under <b>I owe suppliers</b>, the 📎 button next to a bill opens its photos.',
+        te: 'సప్లయర్ బిల్లును ఫోటోగా భద్రపరచండి: సేవ్ చేసే ముందు <b>Add a photo of the supplier\'s bill</b> నొక్కండి (6 వరకు, కెమెరా లేదా గ్యాలరీ నుంచి). తర్వాత <b>Dues</b> లో <b>I owe suppliers</b> కింద బిల్లు పక్కన ఉన్న 📎 బటన్ ఆ ఫోటోలను తెరుస్తుంది.' },
       { k: 'tip', en: 'Always type the cost. The profit report needs it: items with no cost recorded are left out of the profit (Part 10). To pay a supplier later, open <b>Dues</b>, tap <b>I owe suppliers</b>, and tap <b>Pay supplier</b>.',
         te: 'ఖరీదు (cost) తప్పకుండా టైప్ చేయండి. లాభం రిపోర్ట్‌కు ఇది కావాలి: cost నమోదు చేయని ఐటెమ్స్ లాభంలో లెక్కలోకి రావు (10వ భాగం). సప్లయర్‌కు తర్వాత చెల్లించాలంటే <b>Dues</b> తెరిచి <b>I owe suppliers</b> నొక్కి <b>Pay supplier</b> నొక్కండి.' },
     ],

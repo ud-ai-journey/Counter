@@ -11,7 +11,7 @@ export class DoDb {
   prepare(text) {
     const sql = this.sql;
     // Cloudflare refuses `undefined` and booleans as values; Node's SQLite quietly accepts them.
-    const bind = (args) => args.map((a) => (a === undefined ? null : typeof a === 'boolean' ? Number(a) : typeof a === 'bigint' ? Number(a) : a));
+    const bind = (args) => args.map((a) => (a === undefined ? null : typeof a === 'boolean' ? Number(a) : typeof a === 'bigint' ? Number(a) : a instanceof Uint8Array ? a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength) : a));
     return {
       run(...args) {
         sql.exec(text, ...bind(args)).toArray();

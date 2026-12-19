@@ -260,3 +260,32 @@ test('on Cloudflare: an invoice link carries the shop\'s name and logo for link 
   assert.equal(tag(cnHtml, 'og:url'), `https://fawlabs.in/tillo/creditnote?t=${cn.share_token}`);
   await w.stop();
 });
+
+test('on Cloudflare: receipts keep their bytes exactly, stock search and paging work, backup comes in slices', { timeout: 180000 }, async () => {
+  await worker.stop();
+  worker = await startWorker({}, mkdtempSync(join(tmpdir(), 'tillo-e2e-new-')));
+  const o = browser(worker.base);
+  assert.equal((await o.post('/api/auth/setup', { shop_name: 'Big', name: 'O', username: 'owner', password: 'correct horse' })).status, 201);
+  for (let p = 0; p < 12; p++) await o.post('/api/products', { name: `Cotton kurti ${p}`, category: 'Kurti', variants: ['S', 'M', 'L'].map((z) => ({ size: z, colour: p % 2 ? 'Blue' : 'Red', price: 999, qty: 4 })) });
+  const find = async (q) => (await o.get('/api/items?q=' + encodeURIComponent(q))).data.items;
+  assert.equal((await find('blue kurti m')).length, 6);
+  assert.equal((await find('kurti 11')).length, 3);
+  const rename = await o.put('/api/products/1', { name: 'Chikankari tunic' });
+  assert.equal(rename.status, 200);
+  assert.equal((await find('chikankari')).length, 3); assert.equal((await find('cotton')).length, 33, 'search follows a rename (the index triggers run in Cloudflare)');
+  assert.equal((await o.get('/api/stock?limit=5')).data.next, 5);
+  assert.equal((await o.get('/api/stock')).data.totals.products, 12);
+  // a receipt, with bytes that include every value from 0 to 255
+  const sup = (await o.post('/api/suppliers', { name: 'Sri' })).data;
+  const pu = (await o.post('/api/purchases', { client_key: 'p', supplier_id: sup.id, bill_no: '1', bill_date: '2026-12-01', lines: [{ item_id: 1, qty: 1, cost: 100, gst_rate: 5 }] })).data;
+  const bytes = new Uint8Array(300_000); for (let i = 0; i < bytes.length; i++) bytes[i] = i % 256; bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+  const up = await o.post(`/api/purchases/${pu.id}/files`, { name: 'bill.jpg', data: Buffer.from(bytes).toString('base64') });
+  assert.equal(up.status, 201);
+  const got = await fetch(worker.base + `/api/purchases/${pu.id}/files/${up.data.id}`, { headers: { cookie: o.cookie } });
+  assert.equal(got.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(new Uint8Array(await got.arrayBuffer()), bytes);
+  assert.equal((await o.get('/api/backup-parts')).data.tables.some((t) => t.name === 'purchase_files' && t.rows === 1), true);
+  assert.ok(!('bytes' in (await o.get('/api/backup-part?table=purchase_files')).data.rows[0]));
+  await worker.stop();
+  worker = await startWorker({}, state);   // back to the shared state for any later test
+});

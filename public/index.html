@@ -171,6 +171,9 @@
   .scanToast.on { opacity:1; transform:none; } .scanToast.ok { background:rgba(23,121,74,.92); } .scanToast.warn { background:rgba(168,95,0,.94); }
   .scanBottom { position:absolute; left:0; right:0; bottom:0; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); background:linear-gradient(transparent, rgba(0,0,0,.8)); }
   .scanCount { font-weight:800; font-size:18px; } .scanDone { min-height:52px; min-width:120px; border:0; border-radius:14px; padding:0 26px; font:inherit; font-weight:800; font-size:18px; background:var(--accent); color:var(--on-accent); }
+  .thumbs { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; } .thumb { position:relative; width:84px; } .thumb img, .thumb .pdf { width:84px; height:84px; object-fit:cover; border-radius:10px; border:1px solid var(--line); display:grid; place-items:center; background:var(--soft); font-weight:700; }
+  .thumb button { width:100%; min-height:44px; margin-top:4px; padding:4px; font-size:13px; }
+  .zoomwrap { overflow:auto; max-height:70vh; touch-action:pan-x pan-y pinch-zoom; border:1px solid var(--line); border-radius:12px; background:#fff; } .zoomwrap img { display:block; width:100%; height:auto; }
   .choices { display:grid; gap:8px; }
   .choice { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:14px; padding:12px 14px; font:inherit; display:flex; flex-direction:column; gap:3px; min-height:44px; }
   .choice b { font-size:15px; } .choice span { font-size:13px; color:var(--muted); font-weight:400; }
@@ -354,6 +357,11 @@
       <div><label>Card</label><input id="bCard" inputmode="decimal"></div>
       <div><label>Bank transfer</label><input id="bBank" inputmode="decimal"></div>
     </div>
+    <h2 style="margin-top:16px">Photo of the supplier's bill</h2>
+    <p class="muted" style="margin-top:0">Keep it with your records, so you can look back at it later. Up to 6 photos (or PDFs). Photos are made small on your phone first.</p>
+    <label class="ghost" style="display:block;text-align:center;padding:12px;border-radius:14px;cursor:pointer;margin:0">Add a photo of the supplier's bill<input id="rcFile" type="file" accept="image/*,application/pdf" multiple hidden></label>
+    <div id="rcMsg"></div>
+    <div id="rcThumbs" class="thumbs"></div>
     <div id="bSaveMsg"></div>
     <button class="primary cta" id="bSave">Save supplier bill</button>
     <div id="bDone"></div>
@@ -503,8 +511,9 @@
     <label>Tagline (shown under your name)</label><input id="sTagline" maxlength="60" placeholder="e.g. Sarees, blouses and bespoke embroidery">
     <button class="primary cta" id="saveShop">Save</button>
     <h2 style="margin-top:24px">Backup</h2>
-    <p class="muted">A copy of all your shop's data (bills, stock, customers, orders) as one file. Passwords and sign-in tokens are never included. Keep a copy somewhere safe now and then.</p>
+    <p class="muted">A copy of all your shop's data (bills, stock, customers, orders) as one file. Passwords and sign-in tokens are never included. Supplier-bill photos are not inside this file (it only lists them), because they would make it huge; they stay safely with your shop's data. Keep a copy somewhere safe now and then.</p>
     <button class="ghost" id="dlBackup" style="width:100%">Download a full backup</button><div id="bkMsg" class="muted" style="margin-top:6px"></div>
+    <p class="muted" id="rcUsage" style="margin-top:14px"></p>
     </div>
     <p class="muted" style="text-align:center;margin-top:28px">Powered by <a href="https://fawlabs.in" target="_blank" rel="noopener">fawlabs.in</a></p>
   </section>
@@ -554,6 +563,16 @@
     <label for="bulkCat">Category</label><select id="bulkCat"></select>
     <label for="bulkPct">Percent</label><input id="bulkPct" inputmode="decimal" placeholder="10">
     <button class="primary" id="bulkGo">Change these prices</button>
+  </section>
+
+  <section id="receipts" hidden>
+    <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
+    <h2 id="rcTitle">Supplier bill</h2>
+    <p class="muted">Pinch the picture to zoom. Only admins can see these.</p>
+    <div id="rcViewMsg"></div>
+    <div id="rcView"></div>
+    <label class="ghost" style="display:block;text-align:center;padding:12px;border-radius:14px;cursor:pointer;margin-top:12px">Add a photo to this bill<input id="rcAddFile" type="file" accept="image/*,application/pdf" hidden></label>
+    <button class="ghost" id="rcClose" type="button" style="width:100%;margin-top:10px">Close</button>
   </section>
 
   <section id="done" hidden>

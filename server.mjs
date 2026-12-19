@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.mjs';
-import { createApp, cleanBase, createApi, MAX_BODY } from './app.mjs';
+import { createApp, cleanBase, createApi, MAX_UPLOAD } from './app.mjs';
 
 export { cleanBase, createApi };
 
@@ -19,7 +19,7 @@ export function createServer(db, options = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const chunks = []; let size = 0;
-      for await (const c of req) { size += c.length; if (size <= MAX_BODY + 1) chunks.push(c); } // an oversized body is read and thrown away, never kept
+      for await (const c of req) { size += c.length; if (size <= MAX_UPLOAD + 1) chunks.push(c); } // an oversized body is read and thrown away, never kept (the app then refuses anything over its own limit for that route)
       const headers = new Headers();
       for (const h of FORWARD) if (req.headers[h]) headers.set(h, String(req.headers[h]));
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks);

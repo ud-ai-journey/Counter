@@ -9,6 +9,7 @@ import * as logo from './logo.mjs';
 import * as catalog from './catalog.mjs';
 import * as stock from './stock.mjs';
 import * as taxes from './taxes.mjs';
+import * as receipts from './receipts.mjs';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
@@ -178,7 +179,8 @@ export function createApi(db) {
 
 // Each route says who may use it: 'public' (no sign-in), 'user' (anyone signed in) or 'admin'.
 // A route that is not in this table does not exist, so a new feature is closed to everyone until someone opens it on purpose.
-export const MAX_BODY = 1_000_000;
+export const MAX_BODY = 1_000_000;          // every request, except the receipt upload below
+export const MAX_UPLOAD = receipts.MAX_UPLOAD_BODY;
 const COOKIE = 'tillo_sid'; // its own name, so it cannot clash with another app on the same domain
 const PRODUCT = 'Tillo';
 
@@ -277,10 +279,10 @@ export function createApp(db, options = {}) {
     return list.length > 30;
   };
 
-  const readBody = async (request) => {
-    if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) throw new Bad('That request is too large');
+  const readBody = async (request, max = MAX_BODY) => { // `max` is only raised for the receipt upload route
+    if (Number(request.headers.get('content-length') ?? 0) > max) throw new Bad('That request is too large');
     const s = await request.text();
-    if (s.length > MAX_BODY) throw new Bad('That request is too large');
+    if (s.length > max) throw new Bad('That request is too large');
     if (!s) return {};
     try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : {}; } catch { throw new Bad('Request was not valid JSON'); }
   };
@@ -372,6 +374,10 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/purchases$/, 'admin', async (c) => { const p = buying.createPurchase(db, await c.body()); madeBy('purchases', p.id, c.user); return [201, p]; }, (c, r) => `Supplier bill ${r.bill_no ?? ''} saved`],
     ['GET', /^\/api\/purchases$/, 'admin', () => buying.listPurchases(db)],
     ['GET', /^\/api\/purchases\/(\d+)$/, 'admin', (c) => buying.getPurchase(db, id(c.m))],
+    ['POST', /^\/api\/purchases\/(\d+)\/files$/, 'admin', async (c) => [201, receipts.addFile(db, id(c.m), await c.body(), c.user)], (c, r) => `Added a ${r.mime === 'application/pdf' ? 'PDF' : 'photo'} to supplier bill #${id(c.m)} (${Math.round(r.size / 1024)} KB)`, receipts.MAX_UPLOAD_BODY],
+    ['GET', /^\/api\/purchases\/(\d+)\/files\/(\d+)$/, 'admin', (c) => ({ private_file: receipts.getFile(db, id(c.m), Number(c.m[2])) })],
+    ['POST', /^\/api\/purchases\/(\d+)\/files\/(\d+)\/remove$/, 'admin', async (c) => receipts.removeFile(db, id(c.m), Number(c.m[2])), (c, r) => `Removed "${r.name}" from supplier bill #${id(c.m)}`],
+    ['GET', /^\/api\/receipts\/usage$/, 'admin', () => receipts.usage(db)],
     ['POST', /^\/api\/purchases\/(\d+)\/cancel$/, 'admin', async (c) => buying.cancelPurchase(db, id(c.m), await c.body()), (c) => `Cancelled supplier bill #${id(c.m)}: ${c.bodyText}`],
     ['POST', /^\/api\/orders\/(\d+)\/cancel$/, 'admin', async (c) => orders.cancelOrder(db, id(c.m), await c.body()), (c) => `Cancelled order #${id(c.m)}: ${c.bodyText}`],
     ['GET', /^\/api\/dashboard$/, 'admin', () => reports.getDashboard(db, new Date(now()))],
@@ -465,7 +471,7 @@ export function createApp(db, options = {}) {
           return reply(200, await auth.recoverAccount(db, { username: b.username, newPassword: b.new_password }, t));
         }
 
-        for (const [rmethod, re, who, handler, note] of ROUTES) {
+        for (const [rmethod, re, who, handler, note, maxBody] of ROUTES) {
           if (rmethod !== method) continue;
           const m = path.match(re);
           if (!m) continue;
@@ -477,11 +483,15 @@ export function createApp(db, options = {}) {
           if (who === 'admin' && !admin(user)) throw new auth.Denied('Only an admin can do this', 403, 'admin_only');
           let parsed; // handlers read the body through this, and the audit note can quote it
           const ctx = { m, url, user, bodyText: '', lateOk: false,
-            body: async () => { parsed ??= await readBody(request); ctx.bodyText = brief(parsed); ctx.lateOk = parsed.late_ok === true; return parsed; } };
+            body: async () => { parsed ??= await readBody(request, maxBody); ctx.bodyText = brief(parsed); ctx.lateOk = parsed.late_ok === true; return parsed; } };
           const out = await handler(ctx);
           if (out && out.file !== undefined) { // a download: a spreadsheet or the backup
             if (note) auth.audit(db, user, 'export', note(ctx, out), now());
             return new Response(out.file, { status: 200, headers: { ...SECURITY, 'content-type': out.type, 'content-disposition': `attachment; filename="${out.name}"`, 'cache-control': 'no-store' } });
+          }
+          if (out && out.private_file !== undefined) { // a receipt: only for a signed-in admin, never stored by the browser or a proxy, and never able to run as a page
+            const f = out.private_file;
+            return new Response(f.bytes, { status: 200, headers: { ...SECURITY, 'content-type': f.type, 'cache-control': 'private, no-store', 'content-disposition': `${f.type === 'application/pdf' ? 'attachment' : 'inline'}; filename="${f.name.replace(/"/g, '')}"` } });
           }
           if (out && out.image !== undefined) { // the logo: a fixed picture type, never anything the uploader chose, so it cannot run as a page
             return new Response(out.image, { status: 200, headers: { ...SECURITY, 'content-type': out.type, 'cache-control': 'public, max-age=31536000, immutable', 'content-disposition': 'inline' } });

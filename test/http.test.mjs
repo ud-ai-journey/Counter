@@ -829,3 +829,89 @@ test('stock over HTTP: pages with a next marker, billers never get costs, search
   assert.match(log, /Started a full backup download/);
   await s.close();
 });
+
+// ---- receipts: photos of supplier bills
+const fakeFile = (head, n = 3000) => { const b = new Uint8Array(n).fill(7); b.set(head); return Buffer.from(b).toString('base64'); };
+const JPG = [0xff, 0xd8, 0xff, 0xe0], PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], WEBP = [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], PDF = [0x25, 0x50, 0x44, 0x46, 0x2d];
+async function withBill() {
+  const s = await seeded();
+  const sup = (await s.owner.post('/api/suppliers', { name: 'Sri Textiles' })).data;
+  const pu = (await s.owner.post('/api/purchases', { client_key: 'p1', supplier_id: sup.id, bill_no: 'A1', bill_date: '2026-12-01', lines: [{ item_id: s.item.id, qty: 2, cost: 1000, gst_rate: 5 }] })).data;
+  return { ...s, pu };
+}
+
+test('receipts: a real photo or PDF is kept and served back to the admin only, with a fixed type that cannot run as a page', async () => {
+  const s = await withBill();
+  for (const [head, mime] of [[JPG, 'image/jpeg'], [PNG, 'image/png'], [WEBP, 'image/webp'], [PDF, 'application/pdf']]) {
+    const r = await s.owner.post(`/api/purchases/${s.pu.id}/files`, { name: 'x.html', data: fakeFile(head) });
+    assert.equal(r.status, 201, mime); assert.equal(r.data.mime, mime);
+    const got = await fetch(s.base + `/api/purchases/${s.pu.id}/files/${r.data.id}`, { headers: { cookie: s.owner.cookie } });
+    assert.equal(got.status, 200); assert.equal(got.headers.get('content-type'), mime, 'the type comes from the file, not from its name');
+    assert.equal(got.headers.get('x-content-type-options'), 'nosniff'); assert.match(got.headers.get('cache-control'), /private, no-store/);
+    assert.equal(Buffer.from(await got.arrayBuffer()).toString('base64'), fakeFile(head));
+    assert.equal(s.owner.cookie.includes('tillo'), true);
+  }
+  // things that are not photos are refused, however they are named
+  for (const [what, data] of [['a web page', Buffer.from('<html><script>alert(1)</script></html>' + ' '.repeat(50)).toString('base64')], ['an SVG', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>' + ' '.repeat(50)).toString('base64')], ['a GIF', fakeFile([0x47, 0x49, 0x46, 0x38])], ['not base64', '!!!'], ['empty', '']]) {
+    assert.equal((await s.owner.post(`/api/purchases/${s.pu.id}/files`, { name: 'bill.jpg', data })).status, 400, what);
+  }
+  const list = (await s.owner.get('/api/purchases')).data;
+  assert.equal(list[0].file_count, 4);
+  assert.equal((await s.owner.get(`/api/purchases/${s.pu.id}`)).data.files.length, 4);
+  assert.equal((await s.owner.get('/api/receipts/usage')).data.files, 4);
+  await s.close();
+});
+
+test('receipts: only signed-in admins, from this site, as JSON; 6 files at most; 1.5 MB each; other requests keep the 1 MB limit', async () => {
+  const s = await withBill();
+  const url = `/api/purchases/${s.pu.id}/files`, ok = { name: 'a.jpg', data: fakeFile(JPG) };
+  assert.equal((await s.browser().post(url, ok)).status, 401);
+  assert.equal((await s.biller.post(url, ok)).status, 403);
+  const up = (await s.owner.post(url, ok)).data;
+  assert.equal((await s.biller.get(`${url}/${up.id}`)).status, 403); assert.equal((await s.browser().get(`${url}/${up.id}`)).status, 401);
+  assert.equal((await s.biller.post(`${url}/${up.id}/remove`)).status, 403);
+  assert.equal((await s.owner.post(url, ok, { origin: 'https://evil.example' })).status, 403, 'another site cannot upload');
+  assert.equal((await s.owner.call('POST', url, ok, { 'content-type': 'text/plain' })).status, 415, 'it must be JSON');
+  assert.equal((await s.owner.post(url, { name: 'big.jpg', data: fakeFile(JPG, 1_500_001) })).status, 400, 'a file over 1.5 MB is refused with a message');
+  assert.match((await s.owner.post(url, { name: 'big.jpg', data: fakeFile(JPG, 1_500_001) })).data.error, /too big/);
+  assert.equal((await s.owner.post(url, { name: 'edge.jpg', data: fakeFile(JPG, 1_500_000) })).status, 201, 'exactly 1.5 MB is fine');
+  assert.equal((await s.owner.post(url, { name: 'huge.jpg', data: 'A'.repeat(2_300_000) })).status, 400, 'a request over the upload limit is refused before it is read');
+  assert.match((await s.owner.post(url, { name: 'huge.jpg', data: 'A'.repeat(2_300_000) })).data.error, /too large/);
+  assert.equal((await s.owner.post('/api/products', { name: 'N', variants: [{ price: 1, colour: 'x'.repeat(1_100_000) }] })).status, 400, 'everything else keeps the 1 MB limit');
+  for (let i = 0; i < 3; i++) assert.equal((await s.owner.post(url, ok)).status, 201);           // 1 + edge + 3 = 5 ... one more fits
+  assert.equal((await s.owner.post(url, ok)).status, 201);
+  const seventh = await s.owner.post(url, ok);
+  assert.equal(seventh.status, 400); assert.match(seventh.data.error, /6 photos at most/);
+  assert.equal((await s.owner.post('/api/purchases/9999/files', ok)).status, 400);
+  await s.close();
+});
+
+test('receipts: removing and adding later work, a cancelled bill keeps its photos, and the activity log says who did what', async () => {
+  const s = await withBill();
+  const url = `/api/purchases/${s.pu.id}/files`;
+  const a = (await s.owner.post(url, { name: 'front.jpg', data: fakeFile(JPG) })).data, b = (await s.owner.post(url, { name: 'back.png', data: fakeFile(PNG) })).data;
+  assert.equal((await s.owner.post(`${url}/${a.id}/remove`)).data.removed, true);
+  assert.equal((await s.owner.get(`/api/purchases/${s.pu.id}`)).data.files.length, 1);
+  assert.equal((await s.owner.post(`/api/purchases/${s.pu.id}/cancel`, { reason: 'wrong bill' })).status, 200);
+  assert.equal((await s.owner.get(`/api/purchases/${s.pu.id}`)).data.files.length, 1, 'cancelling keeps the photos');
+  assert.equal((await s.owner.post(`${url}/${a.id}/remove`)).status, 400);
+  assert.equal((await s.owner.post(`/api/purchases/9999/files/${b.id}/remove`)).status, 400, 'a photo of one bill cannot be reached through another');
+  const log = (await s.owner.get('/api/audit?limit=30')).data.map((r) => r.detail).join('\n');
+  assert.match(log, /Added a photo to supplier bill #1/); assert.match(log, /Removed "front.jpg" from supplier bill #1/);
+  assert.ok(!log.includes('/9j/') && !log.includes(fakeFile(JPG).slice(0, 40)), 'the picture itself is not copied into the log');
+  await s.close();
+});
+
+test('receipts: the JSON backup lists them without the pictures; the database copy (backup.mjs) keeps the pictures', async () => {
+  const s = await withBill();
+  await s.owner.post(`/api/purchases/${s.pu.id}/files`, { name: 'front.jpg', data: fakeFile(JPG, 200_000) });
+  const whole = JSON.parse((await s.owner.get('/api/backup.json')).data ? JSON.stringify((await s.owner.get('/api/backup.json')).data) : '{}');
+  assert.equal(whole.tables.purchase_files.length, 1); assert.ok(!('bytes' in whole.tables.purchase_files[0])); assert.equal(whole.tables.purchase_files[0].size, 200000);
+  assert.ok(JSON.stringify(whole).length < 150_000, 'the backup did not grow by the size of the photo');
+  const { backup } = await import('../backup.mjs'); const { mkdtempSync, rmSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'tillo-bk-'));
+  const copy = new DatabaseSync(backup(s.db, dir));
+  assert.equal(copy.prepare('select size, length(bytes) as n from purchase_files').get().n, 200000);
+  copy.close(); rmSync(dir, { recursive: true, force: true });
+  await s.close();
+});

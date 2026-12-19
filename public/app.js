@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'done'];
-const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax'];
-const NAV_OF = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'receipts', 'done'];
+const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax', 'receipts'];
+const NAV_OF = { receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { receipts: 'dues', scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -31,7 +31,7 @@ const parentOf = (tab) => (tab === 'done' ? doneSpec?.parent : PARENT[tab]);
 const nav = TilloNav.createNav({
   history, location, tabs: TABS, rootOf: rootScreen, parentOf,
   allowed: (tab) => isAdmin() || !ADMIN_ONLY.includes(tab),
-  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan'), // a reload cannot reopen the camera by itself
+  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan' && tab !== 'receipts'), // a reload cannot reopen the camera by itself
   onShow: render,
 });
 const show = (tab, opts) => nav.go(tab, opts);
@@ -59,6 +59,7 @@ function render(tab) {
   if (tab === 'activity') loadActivity();
   if (tab === 'categories') loadCategoryAdmin();
   if (tab === 'tax') loadTax();
+  if (tab === 'receipts') drawReceipts();
   if (tab === 'done') drawDone();
   window.scrollTo(0, 0);
 }
@@ -630,6 +631,8 @@ $('dues').onclick = async (e) => {
       const method = (prompt('Paid by? cash, upi, card or bank', 'bank') || '').toLowerCase();
       await api(`api/suppliers/${e.target.dataset.pay}/payments`, { method: 'POST', body: { amount, method } });
       loadDues();
+    } else if (e.target.dataset.files) {
+      openReceipts(Number(e.target.dataset.files), e.target.dataset.title);
     } else if (e.target.dataset.pcancel) {
       const reason = prompt('Why is this supplier bill being cancelled? The stock it added will be removed.');
       if (!reason) return;
@@ -664,6 +667,7 @@ $('clearBrand').onclick = () => { look.brand_color = ''; drawLook(); };
 $('sTagline').oninput = () => Theme.apply({ ...settings, ...look, tagline: $('sTagline').value });
 async function loadShop() {
   drawSecurity();
+  if (isAdmin()) drawUsage();
   settings = await api('api/settings');
   for (const [k, id] of Object.entries(shopFields)) $(id).value = settings[k] ?? '';
   look = { theme: settings.theme || 'silk', brand_color: settings.brand_color || '' };
@@ -734,7 +738,8 @@ function renderSuppliers(suppliers, purchases) {
   $('purchList').innerHTML = purchases.length ? purchases.map((p) => `<div class="card"><div class="row"><div><strong>${esc(p.supplier_name)}</strong>
     <div class="muted">Bill ${esc(p.bill_no)} · ${esc(p.bill_date)}</div></div><div class="price">${rp(p.total_paise)}</div></div>
     <div class="row" style="margin-top:8px"><span class="${p.status === 'cancelled' ? 'low' : 'muted'}">${p.status === 'cancelled' ? 'Cancelled' : p.paid_paise < p.total_paise ? 'Part paid' : 'Paid'}</span>
-    ${p.status === 'active' ? `<button class="ghost" data-pcancel="${p.id}">Cancel</button>` : ''}</div></div>`).join('')
+    <span><button class="ghost" data-files="${p.id}" data-title="${esc(p.supplier_name)} · bill ${esc(p.bill_no)}" aria-label="Photos of this bill">📎 ${p.file_count || 'Add photo'}</button>
+    ${p.status === 'active' ? `<button class="ghost" data-pcancel="${p.id}">Cancel</button>` : ''}</span></div></div>`).join('')
     : '<p class="muted">No supplier bills yet.</p>';
 }
 
@@ -840,6 +845,7 @@ $('bSave').onclick = async () => {
       client_key: buyKey, supplier_id: $('bSupplier').value, bill_no: $('bNo').value, bill_date: $('bDate').value,
       bill_total: $('bTotal').value, payments,
       lines: buyLines.map((l) => ({ item_id: l.item.id, qty: l.qty, cost: l.cost, gst_rate: l.rate })) } });
+    const failed = await uploadPending(pu.id);
     const labels = pu.lines.map((l) => `${l.item_id}:${l.qty}`).join(',');
     buyLines = []; buyKey = crypto.randomUUID();
     for (const id of ['bNo', 'bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).value = '';
@@ -847,7 +853,8 @@ $('bSave').onclick = async () => {
     showDone({ parent: 'buy', title: `Supplier bill ${pu.bill_no} saved`, sub: `${pu.supplier_name} · ${rp(pu.total_paise)}`,
       html: `<div class="card donelist"><div class="row"><span>Stock updated</span><strong>${pu.lines.length} item${pu.lines.length === 1 ? '' : 's'}</strong></div>
         <div class="row ${pu.due_paise > 0 ? 'low' : 'good'}"><span>${pu.due_paise > 0 ? 'You still owe the supplier' : 'Paid in full'}</span><strong>${pu.due_paise > 0 ? rp(pu.due_paise) : '✓'}</strong></div></div>
-        ${(pu.warnings || []).map((w) => `<div class="msg">⚠ ${esc(w)}</div>`).join('')}`,
+        ${(pu.warnings || []).map((w) => `<div class="msg">⚠ ${esc(w)}</div>`).join('')}
+        ${failed.length ? `<div class="msg">The bill is saved, but ${failed.length} photo${failed.length === 1 ? '' : 's'} could not be kept (${esc(failed[0])}). Add ${failed.length === 1 ? 'it' : 'them'} again from Dues, under I owe suppliers.</div>` : ''}`,
       actions: [{ label: 'Print labels for what arrived', href: inApp('labels.html?items=' + labels), cta: true },
         { label: 'Enter another supplier bill', act: 'newBuy', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
   } catch (e) {
@@ -1647,3 +1654,76 @@ $('bulkGo').onclick = async () => {
   if (!pct || !confirm(`Change every price in ${name} by ${pct}%? Bills already made keep their prices.`)) return;
   try { const r = await api(`api/categories/${$('bulkCat').value}/raise-prices`, { method: 'POST', body: { percent: pct } }); msg($('taxMsg'), `Changed ${r.changed} prices.`, true); $('bulkPct').value = ''; } catch (e) { msg($('taxMsg'), esc(e.message)); }
 };
+
+
+// ================= PHOTOS OF SUPPLIER BILLS =================
+// A photo is made small on the phone first (longest side about 1600 px, JPEG), so it uploads quickly on mobile data; the server checks it again.
+const RC_MAX = 6, RC_TARGET = 500_000, RC_LIMIT = 1_500_000;
+async function shrinkReceipt(file) {
+  if (file.type === 'application/pdf') {
+    if (file.size > RC_LIMIT) throw new Error(`${file.name}: that PDF is too big (1.5 MB at most). Take a photo of the bill instead.`);
+    return { blob: file, name: file.name || 'bill.pdf', mime: 'application/pdf' };
+  }
+  if (!/^image\//.test(file.type)) throw new Error(`${file.name || 'That file'} is not a photo or a PDF.`);
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { throw new Error(`${file.name || 'That picture'} could not be opened. Try another photo.`); }
+  let blob;
+  for (const [side, q] of [[1600, 0.72], [1600, 0.6], [1280, 0.6], [1024, 0.55], [800, 0.5]]) {
+    const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+    if (blob && blob.size <= RC_TARGET) break;
+  }
+  if (!blob || blob.size > RC_LIMIT) throw new Error('That photo is too detailed to keep. Take it again from a little further away.');
+  return { blob, name: (file.name || 'bill').replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg' };
+}
+const blobToB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+async function sendReceipt(purchaseId, item) { return api(`api/purchases/${purchaseId}/files`, { method: 'POST', body: { name: item.name, data: await blobToB64(item.blob) } }); }
+
+let rcPending = [];
+function drawPending() {
+  $('rcThumbs').innerHTML = rcPending.map((r, n) => `<div class="thumb">${r.mime === 'application/pdf' ? '<div class="pdf">PDF</div>' : `<img src="${r.url}" alt="Photo ${n + 1} of the supplier's bill">`}<button class="ghost" data-rcrm="${n}">Remove</button></div>`).join('');
+}
+$('rcFile').onchange = async (e) => {
+  const files = [...e.target.files]; e.target.value = ''; msg($('rcMsg'), '');
+  for (const f of files) {
+    if (rcPending.length >= RC_MAX) { msg($('rcMsg'), `A supplier bill can have ${RC_MAX} photos at most.`); break; }
+    try { const r = await shrinkReceipt(f); r.url = URL.createObjectURL(r.blob); rcPending.push(r); drawPending(); } catch (err) { msg($('rcMsg'), esc(err.message)); }
+  }
+};
+$('rcThumbs').onclick = (e) => { const n = e.target.dataset.rcrm; if (n === undefined) return; URL.revokeObjectURL(rcPending[n].url); rcPending.splice(n, 1); drawPending(); };
+async function uploadPending(purchaseId) { // after the bill is saved; returns the messages of any that failed
+  const failed = [];
+  for (const r of rcPending) { try { await sendReceipt(purchaseId, r); } catch (err) { failed.push(err.message); } URL.revokeObjectURL(r.url); }
+  rcPending = []; drawPending();
+  return failed;
+}
+
+// the viewer: every photo of one supplier bill, to look at, download, remove, or add to
+let rcBill = null;
+async function openReceipts(id, title) { rcBill = { id, title }; show('receipts'); }
+async function drawReceipts() {
+  if (!rcBill) return goBack();
+  $('rcTitle').textContent = rcBill.title; msg($('rcViewMsg'), '');
+  try {
+    const p = await api(`api/purchases/${rcBill.id}`);
+    $('rcView').innerHTML = p.files.length ? p.files.map((f) => `<div class="card"><div class="row"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</strong><span class="muted">${Math.round(f.size / 1024)} KB</span></div>
+      ${f.mime === 'application/pdf' ? '<p class="muted">A PDF. Tap Download to open it.</p>' : `<div class="zoomwrap"><img src="api/purchases/${p.id}/files/${f.id}" alt="${esc(f.name)}"></div>`}
+      <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px"><a class="ghost" style="display:inline-block;margin:0" href="api/purchases/${p.id}/files/${f.id}" download="${esc(f.name)}">Download</a><button class="ghost" data-rcdel="${f.id}">Remove</button></div></div>`).join('')
+      : '<p class="muted">No photos yet for this bill.</p>';
+    $('rcAddFile').closest('label').hidden = p.files.length >= RC_MAX;
+  } catch (e) { msg($('rcViewMsg'), esc(e.message)); }
+}
+$('rcView').onclick = async (e) => {
+  const id = e.target.dataset.rcdel; if (!id || !confirm('Remove this photo?')) return;
+  try { await api(`api/purchases/${rcBill.id}/files/${id}/remove`, { method: 'POST', body: {} }); drawReceipts(); } catch (err) { msg($('rcViewMsg'), esc(err.message)); }
+};
+$('rcAddFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { await sendReceipt(rcBill.id, await shrinkReceipt(f)); drawReceipts(); } catch (err) { msg($('rcViewMsg'), esc(err.message)); }
+};
+$('rcClose').onclick = () => goBack();
+async function drawUsage() {
+  try { const u = await api('api/receipts/usage'); $('rcUsage').textContent = `Storage used by supplier-bill photos: ${(u.bytes / 1048576).toFixed(1)} MB (${u.files} ${u.files === 1 ? 'file' : 'files'}).`; } catch (e) { $('rcUsage').textContent = ''; }
+}

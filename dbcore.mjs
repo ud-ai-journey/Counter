@@ -232,6 +232,18 @@ export const SCHEMA = `
       taxable_paise integer not null,
       gst_paise integer not null
     );
+    -- Photos and PDFs of a supplier bill (see receipts.mjs). They stay when the bill is cancelled: they are the shop's history.
+    create table if not exists purchase_files (
+      id integer primary key,
+      purchase_id integer not null references purchases(id),
+      mime text not null,
+      bytes blob not null,
+      size integer not null,
+      name text not null default '',
+      created_at text not null default (datetime('now')),
+      created_by integer references users(id)
+    );
+    create index if not exists purchase_files_bill on purchase_files (purchase_id);
     -- purchase_id empty means an advance paid to the supplier, not yet tied to a bill.
     create table if not exists supplier_payments (
       id integer primary key,
@@ -377,6 +389,7 @@ export const dumpTableNames = (db) => db.prepare("select name from sqlite_master
 function scrubRow(table, r) {
   if (table === 'users') { const { pw_hash, totp_secret, totp_pending, ...u } = r; return u; }
   if (table === 'items') { const { search, ...i } = r; return i; }
+  if (table === 'purchase_files') { const { bytes, ...f } = r; return f; } // the list of receipts, not the pictures: those would make the file huge (the photos stay in the database, and backup.mjs copies them)
   return { ...r };
 }
 // One slice of a table, in row order: the rows after `after`, at most `limit`. `next` is where to carry on (null when done).

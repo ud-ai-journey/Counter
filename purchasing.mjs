@@ -126,12 +126,14 @@ export function getPurchase(db, id) {
   const lines = db.prepare(`select l.*, pr.name, i.size, i.colour, i.barcode from purchase_lines l
     join items i on i.id = l.item_id join products pr on pr.id = i.product_id where l.purchase_id = ? order by l.id`).all(id);
   const paid = db.prepare('select coalesce(sum(amount_paise), 0) as n from supplier_payments where purchase_id = ?').get(id).n;
-  return { ...p, lines, paid_paise: paid, due_paise: p.status === 'cancelled' ? 0 : p.total_paise - paid };
+  const files = db.prepare('select id, mime, size, name from purchase_files where purchase_id = ? order by id').all(id).map((f) => ({ ...f }));
+  return { ...p, lines, files, paid_paise: paid, due_paise: p.status === 'cancelled' ? 0 : p.total_paise - paid };
 }
 
 export function listPurchases(db) {
   return db.prepare(`select pu.id, pu.bill_no, pu.bill_date, pu.total_paise, pu.status, s.name as supplier_name,
-    coalesce((select sum(amount_paise) from supplier_payments where purchase_id = pu.id), 0) as paid_paise
+    coalesce((select sum(amount_paise) from supplier_payments where purchase_id = pu.id), 0) as paid_paise,
+    (select count(*) from purchase_files where purchase_id = pu.id) as file_count
     from purchases pu join suppliers s on s.id = pu.supplier_id order by pu.id desc limit 50`).all();
 }
 
