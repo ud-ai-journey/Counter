@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tax invoice</title>
 <script src="theme.js"></script>
+<script src="pagebar.js" data-title="Invoice"></script>
 <style>
   body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #241a20; background: #f6f2f4; }
   .page { max-width: 720px; margin: 0 auto; background: #fff; padding: 20px; border-top: 5px solid var(--accent, var(--brand)); }
@@ -55,7 +56,7 @@ fetch('api/invoice/' + encodeURIComponent(token)).then(async (res) => {
       ${pay}${(b.credits || []).map((c) => `<div><span>Credit note ${esc(c.cn_no)}</span><span>${r(c.amount_paise)}</span></div>`).join('')}${b.due_paise > 0 ? `<div class="due"><span>Balance due</span><span>${r(b.due_paise)}</span></div>` : ''}
     </div>
     <p class="muted" style="margin-top:16px">Prices include GST. Tax inside the total: ${inter ? 'IGST ' + r(b.igst_paise) : 'CGST ' + r(b.cgst_paise) + ' + SGST ' + r(b.sgst_paise)}.</p>
-    <button onclick="print()">Print</button>`;
+    <button class="printbtn" onclick="print()">Print</button>`;
 }).catch((e) => { document.getElementById('page').innerHTML = '<div style="padding:28px 12px;text-align:center"><h2 style="margin:0 0 6px">This invoice link is not working</h2><p class="muted" style="margin:0">It may have been copied wrongly or removed. Please ask the shop to send it again.</p></div>'; });
 </script>
 </body>

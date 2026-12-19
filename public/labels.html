@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Barcode labels</title>
 <script src="theme.js"></script>
+<script src="pagebar.js" data-title="Barcode labels" data-show="always"></script>
 <style>
   /* Label size is adjustable: change --w and --h to match the sticker sheet or roll. */
   :root { --w: 50mm; --h: 30mm; }
@@ -28,7 +29,7 @@
 </head>
 <body>
 <div class="bar">
-  <button onclick="print()">Print</button>
+  <button class="printbtn" onclick="print()">Print</button>
   <span>Label width <input id="w" value="50"> mm &nbsp; height <input id="h" value="30"> mm</span>
   <span>Shop name on label <input id="shop" style="width:140px"></span>
 </div>

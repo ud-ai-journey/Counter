@@ -18,13 +18,30 @@ async function api(path, opts) {
 const isAdmin = () => window.me?.role === 'admin'; // only hides things; the server enforces every rule
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
-// ---- tabs
-const TABS = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity'];
+// ---- screens, and the history behind them (see nav.js)
+const TABS = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'done'];
+const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity'];
 const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
-function show(tab) {
+const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
+let doneSpec = null;
+try { doneSpec = JSON.parse(sessionStorage.getItem('tillo_done') || 'null'); } catch (e) { doneSpec = null; }
+const parentOf = (tab) => (tab === 'done' ? doneSpec?.parent : PARENT[tab]);
+const nav = TilloNav.createNav({
+  history, location, tabs: TABS, rootOf: rootScreen, parentOf,
+  allowed: (tab) => isAdmin() || !ADMIN_ONLY.includes(tab),
+  restorable: (tab) => (tab === 'done' ? !!doneSpec : true),
+  onShow: render,
+});
+const show = (tab, opts) => nav.go(tab, opts);
+const goBack = () => nav.back();
+window.addEventListener('popstate', (e) => nav.pop(e.state));
+document.addEventListener('click', (e) => { if (e.target.closest('[data-back]')) goBack(); });
+function render(tab) {
   for (const s of TABS) $(s).hidden = s !== tab;
-  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (NAV_OF[tab] ?? tab)));
+  const lit = tab === 'done' ? (doneSpec?.parent ?? rootScreen()) : (NAV_OF[tab] ?? tab);
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (NAV_OF[lit] ?? lit)));
   if (tab !== 'bill') stopCamera();
   if (tab === 'stock') loadStock();
   if (tab === 'buy') loadBuy();
@@ -37,8 +54,34 @@ function show(tab) {
   if (tab === 'home') loadHome();
   if (tab === 'users') loadUsers();
   if (tab === 'activity') loadActivity();
+  if (tab === 'done') drawDone();
+  window.scrollTo(0, 0);
 }
 document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+// The Back bar sticks just under the header, whatever height the header has (a logo makes it taller).
+const hdr = document.querySelector('header');
+const setHdr = () => document.documentElement.style.setProperty('--hdr', hdr.offsetHeight + 'px');
+setHdr(); new ResizeObserver(setHdr).observe(hdr);
+
+// ---- the success screen: what was just made, then the next steps as big buttons. Kept in the browser tab, so a reload or Back from another page brings it back.
+const DONE_ACTS = {}; // name -> function, filled in below where each action is defined
+function showDone(spec) {
+  doneSpec = spec;
+  try { sessionStorage.setItem('tillo_done', JSON.stringify(spec)); } catch (e) { /* private mode: the screen still works, it just will not survive a reload */ }
+  show('done');
+}
+function drawDone() {
+  const d = doneSpec;
+  if (!d) return;
+  $('doneBody').innerHTML = `<div class="donecard"><div class="tick" aria-hidden="true">✓</div><h2>${esc(d.title)}</h2>${d.sub ? `<div class="muted">${esc(d.sub)}</div>` : ''}</div>
+    ${d.html || ''}
+    ${(d.actions || []).map((a) => (a.href
+      ? `<a class="${a.cta ? 'primary cta' : a.ghost ? 'ghost' : 'primary'}" href="${esc(a.href)}"${a.external ? ' target="_blank" rel="noopener"' : ''}>${esc(a.label)}</a>`
+      : `<button type="button" class="${a.ghost ? 'ghost' : a.cta ? 'primary cta' : 'primary'}" data-act="${esc(a.act)}" style="${a.ghost ? 'width:100%;margin-top:10px' : ''}">${esc(a.label)}</button>`)).join('')}`;
+}
+$('doneBody').onclick = (e) => { const a = e.target.closest('[data-act]'); if (a && DONE_ACTS[a.dataset.act]) DONE_ACTS[a.dataset.act](); };
+// Pages of the app itself (invoice, labels, job sheet) open in this window, with their own Back bar; ?from=app tells them to show it.
+const inApp = (page) => abs(page + (page.includes('?') ? '&' : '?') + 'from=app');
 api('api/settings').then((s) => { settings = s; Theme.remember(s); Theme.apply(s); });
 
 // ---- shared item card
@@ -185,24 +228,29 @@ $('saveBill').onclick = async () => {
   }
 };
 
+function resetBill() {
+  cart = []; billKey = crypto.randomUUID();
+  for (const id of ['disc', 'mobile', 'cname', 'payCash', 'payUpi', 'payCard']) $(id).value = '';
+  $('inter').checked = false; $('cInfo').textContent = ''; $('billMsg').innerHTML = ''; $('scanMsg').innerHTML = '';
+  renderCart();
+}
 function finishBill(bill) {
-  const link = `${abs('invoice.html?t=' + bill.share_token)}`;
+  const link = abs('invoice.html?t=' + bill.share_token);
   const text = `Thank you for shopping at ${settings.shop_name || 'our boutique'}.\nInvoice ${bill.invoice_no}: total ${rp(bill.total_paise)}, paid ${rp(bill.paid_paise)}` +
     (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
   const wa = bill.customer ? `https://wa.me/91${bill.customer.mobile}?text=${encodeURIComponent(text)}` : '';
-  $('done').innerHTML = `<div class="msg ok"><strong>Saved ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}
-    ${(bill.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>
-    <a href="${link}" target="_blank"><button class="primary" style="margin-top:0">View / print invoice</button></a>
-    ${wa ? `<a href="${wa}" target="_blank"><button class="primary cta">Send on WhatsApp</button></a>` : '<p class="muted">Add a mobile number next time to send on WhatsApp.</p>'}
-    <button class="ghost" id="newBill" style="width:100%;margin-top:12px">New bill</button>`;
-  $('checkout').hidden = true; $('cart').innerHTML = ''; $('scanMsg').innerHTML = '';
-  $('newBill').onclick = () => {
-    cart = []; billKey = crypto.randomUUID();
-    for (const id of ['disc', 'mobile', 'cname', 'payCash', 'payUpi', 'payCard']) $(id).value = '';
-    $('inter').checked = false; $('cInfo').textContent = ''; $('billMsg').innerHTML = ''; $('done').innerHTML = '';
-    renderCart();
-  };
+  const items = bill.lines.map((l) => `<div class="row"><span>${esc(l.name)}${l.descr ? ` <span class="muted">${esc(l.descr)}</span>` : ''} × ${l.qty}</span><strong>${rp(l.gross_paise)}</strong></div>`).join('');
+  resetBill();
+  showDone({ parent: 'bill', title: `Bill ${bill.invoice_no} saved`, sub: bill.customer ? (bill.customer.name || bill.customer.mobile) : 'Walk-in customer',
+    html: `<div class="card donelist">${items}<div class="row price"><span>Total</span><span>${rp(bill.total_paise)}</span></div>
+      ${bill.due_paise > 0 ? `<div class="row low"><span>Balance due</span><strong>${rp(bill.due_paise)}</strong></div>` : '<div class="row good"><span>Paid in full</span><strong>✓</strong></div>'}</div>
+      ${(bill.warnings || []).map((w) => `<div class="msg">⚠ ${esc(w)}</div>`).join('')}
+      ${wa ? '' : '<p class="muted">Add a mobile number next time to send the invoice on WhatsApp.</p>'}`,
+    actions: [{ label: 'View invoice', href: inApp('invoice.html?t=' + bill.share_token) },
+      ...(wa ? [{ label: 'Send on WhatsApp', href: wa, external: true, cta: true }] : []),
+      { label: 'New bill', act: 'newBill', ghost: true }] });
 }
+DONE_ACTS.newBill = () => show('bill');
 
 // ================= STOCK =================
 const picked = new Map();
@@ -246,7 +294,7 @@ $('list').onclick = async (e) => {
 };
 $('printSel').onclick = () => {
   if (!picked.size) return alert('Tick the items you want labels for.');
-  location.href = 'labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(',');
+  location.href = inApp('labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(','));
 };
 
 $('newProduct').onclick = () => show('add');
@@ -271,14 +319,22 @@ $('save').onclick = async () => {
     const made = await api('api/products', { method: 'POST', body: {
       name: $('pName').value, category: $('pCat').value, hsn: $('pHsn').value, gst_rate: $('pGst').value,
       kind: $('pKind').value, no_stock: $('pNoStock').checked, variants } });
-    msg($('addMsg'), `Saved ${made.length} item(s). Barcodes: ${made.map((m) => esc(m.barcode)).join(', ')}.
-      <a href="labels.html?items=${made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(',')}">Print labels</a>`, true);
-    $('pName').value = ''; vars.innerHTML = ''; addVariantRow();
+    const labelLink = inApp('labels.html?items=' + made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(','));
+    $('pName').value = ''; vars.innerHTML = ''; addVariantRow(); msg($('addMsg'), '');
+    showDone({ parent: 'stock', title: `${esc(made[0].name)} saved`, sub: `${made.length} item${made.length === 1 ? '' : 's'}, each with its own barcode`,
+      html: `<div class="card donelist">${made.map((m) => `<div class="row"><span>${esc(describe(m)) || 'Single item'}<div class="muted">Barcode ${esc(m.barcode)}</div></span><span style="text-align:right"><strong>${rupees(m.price)}</strong><div class="muted">${m.kind === 'piece' ? '1 piece' : m.qty + ' in stock'}</div></span></div>`).join('')}</div>`,
+      actions: [{ label: 'Print labels', href: labelLink, cta: true }, { label: 'Add another product', act: 'addAnother', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
   } catch (e) {
     msg($('addMsg'), esc(e.message));
   }
 };
 addVariantRow();
+
+DONE_ACTS.newBuy = () => show('buy');
+DONE_ACTS.newOrder = () => show('orderNew');
+DONE_ACTS.toOrders = () => show('orders');
+DONE_ACTS.addAnother = () => show('add');
+DONE_ACTS.toStock = () => show('stock');
 
 // ================= DUES (customers + bills) =================
 let dtimer;
@@ -296,7 +352,7 @@ async function loadDues() {
     <div class="muted">${esc(b.customer_name || b.mobile || 'Walk-in')} · ${esc(b.created_at.slice(0, 10))}</div></div>
     <div class="price">${rp(b.total_paise)}</div></div>
     <div class="row" style="margin-top:8px"><span class="${b.status === 'cancelled' ? 'low' : 'muted'}">${b.status === 'cancelled' ? 'Cancelled' : b.paid_paise < b.total_paise ? 'Part paid' : 'Paid'}${b.returned_paise ? ` · returned ${rp(b.returned_paise)}` : ''}</span>
-    <span><a href="invoice.html?t=${b.share_token}" target="_blank"><button class="ghost">Invoice</button></a>
+    <span><a class="ghost" style="display:inline-block;margin:0;padding:9px 13px" href="invoice.html?t=${b.share_token}&from=app">Invoice</a>
     ${b.status === 'active' ? `<button class="ghost" data-return="${b.id}">Return</button> <button class="ghost" data-admin data-cancel="${b.id}">Cancel</button>` : ''}</span></div></div>`).join('')
     : '<p class="muted">No bills yet.</p>';
 }
@@ -527,18 +583,15 @@ $('bSave').onclick = async () => {
       bill_total: $('bTotal').value, payments,
       lines: buyLines.map((l) => ({ item_id: l.item.id, qty: l.qty, cost: l.cost, gst_rate: l.rate })) } });
     const labels = pu.lines.map((l) => `${l.item_id}:${l.qty}`).join(',');
-    $('bDone').innerHTML = `<div class="msg ok"><strong>Saved bill ${esc(pu.bill_no)}</strong> from ${esc(pu.supplier_name)} · ${rp(pu.total_paise)}
-      ${pu.due_paise > 0 ? ` · you still owe ${rp(pu.due_paise)}` : ' · fully paid'}
-      ${(pu.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}<div>Stock updated for ${pu.lines.length} item(s).</div></div>
-      <a href="labels.html?items=${labels}"><button class="primary" style="margin-top:0">Print labels for what arrived</button></a>
-      <button class="ghost" id="newBuy" style="width:100%;margin-top:12px">Enter another supplier bill</button>`;
-    msg($('bSaveMsg'), '');
-    $('bSave').hidden = true;
-    $('newBuy').onclick = () => {
-      buyLines = []; buyKey = crypto.randomUUID();
-      for (const id of ['bNo', 'bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).value = '';
-      $('bDone').innerHTML = ''; $('bSave').hidden = false; renderBuyLines();
-    };
+    buyLines = []; buyKey = crypto.randomUUID();
+    for (const id of ['bNo', 'bTotal', 'bCash', 'bUpi', 'bCard', 'bBank']) $(id).value = '';
+    renderBuyLines(); msg($('bSaveMsg'), '');
+    showDone({ parent: 'buy', title: `Supplier bill ${pu.bill_no} saved`, sub: `${pu.supplier_name} · ${rp(pu.total_paise)}`,
+      html: `<div class="card donelist"><div class="row"><span>Stock updated</span><strong>${pu.lines.length} item${pu.lines.length === 1 ? '' : 's'}</strong></div>
+        <div class="row ${pu.due_paise > 0 ? 'low' : 'good'}"><span>${pu.due_paise > 0 ? 'You still owe the supplier' : 'Paid in full'}</span><strong>${pu.due_paise > 0 ? rp(pu.due_paise) : '✓'}</strong></div></div>
+        ${(pu.warnings || []).map((w) => `<div class="msg">⚠ ${esc(w)}</div>`).join('')}`,
+      actions: [{ label: 'Print labels for what arrived', href: inApp('labels.html?items=' + labels), cta: true },
+        { label: 'Enter another supplier bill', act: 'newBuy', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
   } catch (e) {
     msg($('bSaveMsg'), esc(e.message));
   } finally {
@@ -574,7 +627,7 @@ async function loadOrders() {
         ${['received', 'cutting', 'stitching', 'ready'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${STATUS_NAMES[s]}</option>`).join('')}</select>
         ${o.status === 'ready' ? `<button class="primary cta" style="margin:0;width:auto;padding:10px 14px" data-deliver="${o.id}">Deliver</button>` : ''}</div>
         <div class="row" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start">
-          <a href="jobsheet.html?id=${o.id}" target="_blank"><button class="ghost">Job sheet</button></a>
+          <a class="ghost" style="display:inline-block;margin:0;padding:9px 13px" href="jobsheet.html?id=${o.id}&from=app">Job sheet</a>
           <button class="ghost" data-tailor="${o.id}">Tailor</button>
           <button class="ghost" data-adv="${o.id}">Advance</button>
           ${o.status === 'ready' ? `<button class="ghost" data-ready-msg="${o.id}">Tell customer</button>` : ''}
@@ -656,9 +709,10 @@ function openDeliver(o) {
       const link = `${abs('invoice.html?t=' + done.bill.share_token)}`;
       const text = `Thank you for choosing ${settings.shop_name || 'our boutique'}.\nInvoice ${bill.invoice_no}: total ${rp(bill.total_paise)}, paid ${rp(bill.paid_paise)}` +
         (bill.due_paise > 0 ? `, balance due ${rp(bill.due_paise)}` : '') + `.\nView your invoice: ${link}`;
-      panel.innerHTML = `<div class="msg ok"><strong>Delivered. Invoice ${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>
-        <a href="${link}" target="_blank"><button class="primary" style="margin-top:0">View / print invoice</button></a>
-        <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary cta">Send on WhatsApp</button></a>`;
+      panel.innerHTML = '';
+      showDone({ parent: 'orders', title: `Delivered. Invoice ${bill.invoice_no}`, sub: `${o.customer_name || o.mobile} · ${rp(bill.total_paise)}`,
+        html: `<div class="card donelist"><div class="row price"><span>Total</span><span>${rp(bill.total_paise)}</span></div>${bill.due_paise > 0 ? `<div class="row low"><span>Balance due</span><strong>${rp(bill.due_paise)}</strong></div>` : '<div class="row good"><span>Paid in full</span><strong>✓</strong></div>'}</div>`,
+        actions: [{ label: 'View invoice', href: inApp('invoice.html?t=' + done.bill.share_token) }, { label: 'Send on WhatsApp', href: waLink(o.mobile, text), external: true, cta: true }, { label: 'Back to orders', act: 'toOrders', ghost: true }] });
       loadOrders();
     } catch (err) { msg($('dvMsg'), esc(err.message)); $('dvConfirm').disabled = false; }
   };
@@ -739,17 +793,15 @@ $('onSave').onclick = async () => {
       lines: onLines.map((l) => ({ kind: l.kind, garment: l.garment, descr: l.descr, qty: l.qty, price: l.price, measurements: l.m })) } });
     const text = `Thank you for choosing ${settings.shop_name || 'our boutique'}.\nOrder ${o.order_no}: ${o.lines.map((l) => `${l.garment} ${l.kind}`).join(', ')}.\nDelivery on ${dateText(o.due_date)}.` +
       `\nTotal ${rp(o.total_paise)}, advance paid ${rp(o.paid_paise)}, balance ${rp(o.balance_paise)}.`;
-    $('onDone').innerHTML = `<div class="msg ok"><strong>Saved ${esc(o.order_no)}</strong> · due ${esc(dateText(o.due_date))} · balance ${rp(o.balance_paise)}</div>
-      <a href="jobsheet.html?id=${o.id}" target="_blank"><button class="primary" style="margin-top:0">Print job sheet</button></a>
-      <a href="${waLink(o.mobile, text)}" target="_blank"><button class="primary">Send order details on WhatsApp</button></a>
-      <button class="ghost" id="newOn" style="width:100%;margin-top:12px">New order</button>`;
-    $('onSave').hidden = true; $('onSaveMsg').innerHTML = '';
-    $('newOn').onclick = () => {
-      onLines = [newLine()]; onCustomerId = null; onKey = crypto.randomUUID();
-      for (const id of ['onMobile', 'onName', 'onTrial', 'onTailor', 'onNotes', 'onCash', 'onUpi', 'onCard']) $(id).value = '';
-      $('onDue').value = plusDays(7); $('onInfo').textContent = ''; $('onDone').innerHTML = ''; $('onSave').hidden = false; $('onMsg').innerHTML = '';
-      renderOnLines();
-    };
+    onLines = [newLine()]; onCustomerId = null; onKey = crypto.randomUUID();
+    for (const id of ['onMobile', 'onName', 'onTrial', 'onTailor', 'onNotes', 'onCash', 'onUpi', 'onCard']) $(id).value = '';
+    $('onDue').value = plusDays(7); $('onInfo').textContent = ''; $('onMsg').innerHTML = ''; $('onSaveMsg').innerHTML = '';
+    renderOnLines();
+    showDone({ parent: 'orders', title: `Order ${o.order_no} saved`, sub: `${o.customer_name || o.mobile} · due ${dateText(o.due_date)}`,
+      html: `<div class="card donelist">${o.lines.map((l) => `<div class="row"><span>${esc(l.garment)} <span class="muted">${esc(l.kind)}</span> × ${l.qty}</span></div>`).join('')}
+        <div class="row price"><span>Order total</span><span>${rp(o.total_paise)}</span></div><div class="row ${o.balance_paise > 0 ? 'low' : 'good'}"><span>Balance</span><strong>${rp(o.balance_paise)}</strong></div></div>`,
+      actions: [{ label: 'Print job sheet', href: inApp('jobsheet.html?id=' + o.id) }, { label: 'Send order details on WhatsApp', href: waLink(o.mobile, text), external: true, cta: true },
+        { label: 'New order', act: 'newOrder', ghost: true }, { label: 'Back to orders', act: 'toOrders', ghost: true }] });
   } catch (e) {
     msg($('onSaveMsg'), esc(e.message));
   } finally {
@@ -922,21 +974,19 @@ function finishReturn(cn, bill) {
     (refunded ? ` Refunded ${rp(refunded)}.` : '') + (cn.store_credit_paise > 0 ? ` ${rp(cn.store_credit_paise)} is kept as credit on your account.` : '') +
     (bill ? ` New invoice ${bill.invoice_no}: ${invLink}` : '') + `\nCredit note: ${cnLink}`;
   const wa = cn.mobile ? `https://wa.me/91${cn.mobile}?text=${encodeURIComponent(text)}` : '';
-  $('rtDone').innerHTML = `<div class="msg ok"><strong>Saved ${esc(cn.cn_no)}</strong> · credit ${rp(cn.total_paise)}
-    ${applied ? `<div>${rp(applied)} used against ${esc(cn.applied.map((a) => a.invoice_no).join(', '))}</div>` : ''}
-    ${refunded ? `<div>${rp(refunded)} refunded to the customer</div>` : ''}
-    ${cn.store_credit_paise > 0 ? `<div>${rp(cn.store_credit_paise)} kept as store credit</div>` : ''}
-    ${bill ? `<div>New invoice <strong>${esc(bill.invoice_no)}</strong> · ${rp(bill.total_paise)}${bill.due_paise > 0 ? ` · due ${rp(bill.due_paise)}` : ''}</div>` : ''}</div>
-    <a href="${cnLink}" target="_blank"><button class="primary" style="margin-top:0">View / print credit note</button></a>
-    ${bill ? `<a href="${invLink}" target="_blank"><button class="primary">View / print new invoice</button></a>` : ''}
-    ${wa ? `<a href="${wa}" target="_blank"><button class="primary cta">Send on WhatsApp</button></a>` : ''}`;
-  $('rtSave').hidden = true; $('rtSaveMsg').innerHTML = '';
+  rtBill = null; rtSel = {}; rtNew = []; $('rtBill').hidden = true; $('rtFind').hidden = false; $('rtSaveMsg').innerHTML = '';
+  showDone({ parent: 'bill', title: `${cn.cn_no} saved`, sub: `Credit ${rp(cn.total_paise)}`,
+    html: `<div class="card donelist">${applied ? `<div class="row"><span>Used against ${esc(cn.applied.map((a) => a.invoice_no).join(', '))}</span><strong>${rp(applied)}</strong></div>` : ''}
+      ${refunded ? `<div class="row"><span>Refunded to the customer</span><strong>${rp(refunded)}</strong></div>` : ''}
+      ${cn.store_credit_paise > 0 ? `<div class="row"><span>Kept as store credit</span><strong>${rp(cn.store_credit_paise)}</strong></div>` : ''}
+      ${bill ? `<div class="row"><span>New invoice ${esc(bill.invoice_no)}</span><strong>${rp(bill.total_paise)}</strong></div>` : ''}</div>`,
+    actions: [{ label: 'View credit note', href: inApp('creditnote.html?t=' + cn.share_token) }, ...(bill ? [{ label: 'View new invoice', href: inApp('invoice.html?t=' + bill.share_token) }] : []),
+      ...(wa ? [{ label: 'Send on WhatsApp', href: wa, external: true, cta: true }] : []), { label: 'Back to billing', act: 'newBill', ghost: true }] });
   rtDone = true;
 }
 
 // ================= REPORTS =================
 $('openReports').onclick = () => show('reports');
-$('rpBack').onclick = () => show('shop');
 
 const ymd = (d) => d.toLocaleDateString('en-CA');
 function presetRange(p) {
@@ -1069,7 +1119,6 @@ $('savePw').onclick = async () => {
 };
 $('openUsers').onclick = () => show('users');
 $('openActivity').onclick = () => show('activity');
-for (const b of document.querySelectorAll('[data-back]')) b.onclick = () => show('shop');
 
 const ago = (ms) => {
   if (!ms) return 'never signed in';
@@ -1196,7 +1245,7 @@ $('hmAttention').onclick = (e) => {
 };
 
 drawAccount();
-if (isAdmin()) show('home'); // an admin lands on how the shop is doing; billers land on the billing screen
+nav.start((location.hash || '').slice(1)); // an admin lands on how the shop is doing, a biller on the billing screen; a reload keeps the screen you were on
 
 
 // ================= SECURITY CARD (More) =================

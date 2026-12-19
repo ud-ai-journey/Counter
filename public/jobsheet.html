@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Job sheet</title>
+<script src="pagebar.js" data-title="Job sheet" data-show="always"></script>
 <style>
   body { margin: 0; font: 15px/1.45 -apple-system, system-ui, sans-serif; color: #241a20; }
   .page { max-width: 720px; margin: 0 auto; padding: 16px; }
@@ -40,7 +41,7 @@ fetch('api/orders/' + encodeURIComponent(id)).then(async (r) => {
       ${o.trial_date ? `<div>Trial: ${esc(d(o.trial_date))}</div>` : ''}<div class="muted">Fabric: ${o.material === 'shop' ? "from the shop" : "customer's own"}</div>
       ${o.tailor ? `<div>Tailor: ${esc(o.tailor)}</div>` : ''}</div></div>
     ${jobs}${o.notes ? `<div class="note"><strong>Notes:</strong> ${esc(o.notes)}</div>` : ''}
-    <button onclick="print()">Print</button>`;
+    <button class="printbtn" onclick="print()">Print</button>`;
 }).catch((e) => { document.getElementById('page').textContent = e.message; });
 </script>
 </body>
