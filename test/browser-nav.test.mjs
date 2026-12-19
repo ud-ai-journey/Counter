@@ -66,7 +66,7 @@ test('success screens: saving a product, then Back buttons, View invoice and the
   await page.eval(`(async () => { show('bill'); const item = await api('api/lookup?code=${s.item.barcode}'); cart.push({ item, qty: 1 }); renderCart(); $('payCash').value = '2000'; $('saveBill').click(); })()`);
   await page.waitFor(`nav.current() === 'done'`, 'the bill success screen');
   const labels = await page.eval(`[...document.querySelectorAll('#doneBody a, #doneBody button')].map((x) => x.textContent.trim())`);
-  assert.deepEqual(labels, ['View invoice', 'New bill']); // no mobile number: no WhatsApp button
+  assert.deepEqual(labels, ['View invoice', 'Print receipt', 'New bill']); // no mobile number: no WhatsApp button
   // same-origin links never open a new window
   assert.equal(await page.eval(`[...document.querySelectorAll('#doneBody a')].filter((a) => a.target === '_blank' && new URL(a.href).origin === location.origin).length`), 0);
   // View invoice opens in this window with its own Back bar
@@ -78,7 +78,7 @@ test('success screens: saving a product, then Back buttons, View invoice and the
   await page.eval(`document.querySelector('.pagebar .pb-back').click()`);
   await page.waitFor(`document.getElementById('doneBody') && nav.current() === 'done'`, 'Back from the invoice returns to the success screen');
   // New bill from the success screen
-  await page.eval(`document.querySelector('#doneBody button').click()`);
+  await page.eval(`document.querySelector('[data-act=newBill]').click()`);
   await page.waitFor(`nav.current() === 'bill'`, 'New bill');
   assert.deepEqual(page.logs, []);
   await page.close();

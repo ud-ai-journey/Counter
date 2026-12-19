@@ -318,8 +318,13 @@ function finishBill(bill) {
       ${wa ? '' : '<p class="muted">Add a mobile number next time to send the invoice on WhatsApp.</p>'}`,
     actions: [{ label: 'View invoice', href: inApp('invoice.html?t=' + bill.share_token) },
       ...(wa ? [{ label: 'Send on WhatsApp', href: wa, external: true, cta: true }] : []),
-      { label: 'New bill', act: 'newBill', ghost: true }] });
+      { label: 'Print receipt', act: 'receipt', ghost: true }, { label: 'New bill', act: 'newBill', ghost: true }] });
+  keepReceipt(TilloReceipt.fromInvoice({ ...bill, shop: settings }, link));
 }
+function keepReceipt(doc) { try { sessionStorage.setItem('tillo_receipt', JSON.stringify(doc)); } catch (e) { /* too big or private mode */ } }
+DONE_ACTS.receipt = async () => {
+  try { await TilloReceiptPrint.print(JSON.parse(sessionStorage.getItem('tillo_receipt'))); } catch (e) { alert('The receipt could not be printed: ' + e.message); }
+};
 DONE_ACTS.newBill = () => show('bill');
 
 // ================= STOCK =================
@@ -982,7 +987,8 @@ function openDeliver(o) {
       panel.innerHTML = '';
       showDone({ parent: 'orders', title: `Delivered. Invoice ${bill.invoice_no}`, sub: `${o.customer_name || o.mobile} · ${rp(bill.total_paise)}`,
         html: `<div class="card donelist"><div class="row price"><span>Total</span><span>${rp(bill.total_paise)}</span></div>${bill.due_paise > 0 ? `<div class="row low"><span>Balance due</span><strong>${rp(bill.due_paise)}</strong></div>` : '<div class="row good"><span>Paid in full</span><strong>✓</strong></div>'}</div>`,
-        actions: [{ label: 'View invoice', href: inApp('invoice.html?t=' + done.bill.share_token) }, { label: 'Send on WhatsApp', href: waLink(o.mobile, text), external: true, cta: true }, { label: 'Back to orders', act: 'toOrders', ghost: true }] });
+        actions: [{ label: 'View invoice', href: inApp('invoice.html?t=' + done.bill.share_token) }, { label: 'Send on WhatsApp', href: waLink(o.mobile, text), external: true, cta: true }, { label: 'Print receipt', act: 'receipt', ghost: true }, { label: 'Back to orders', act: 'toOrders', ghost: true }] });
+      keepReceipt(TilloReceipt.fromInvoice({ ...bill, shop: settings }, link));
       loadOrders();
     } catch (err) { msg($('dvMsg'), esc(err.message)); $('dvConfirm').disabled = false; }
   };
@@ -1251,7 +1257,8 @@ function finishReturn(cn, bill) {
       ${cn.store_credit_paise > 0 ? `<div class="row"><span>Kept as store credit</span><strong>${rp(cn.store_credit_paise)}</strong></div>` : ''}
       ${bill ? `<div class="row"><span>New invoice ${esc(bill.invoice_no)}</span><strong>${rp(bill.total_paise)}</strong></div>` : ''}</div>`,
     actions: [{ label: 'View credit note', href: inApp('creditnote.html?t=' + cn.share_token) }, ...(bill ? [{ label: 'View new invoice', href: inApp('invoice.html?t=' + bill.share_token) }] : []),
-      ...(wa ? [{ label: 'Send on WhatsApp', href: wa, external: true, cta: true }] : []), { label: 'Back to billing', act: 'newBill', ghost: true }] });
+      ...(wa ? [{ label: 'Send on WhatsApp', href: wa, external: true, cta: true }] : []), { label: 'Print receipt', act: 'receipt', ghost: true }, { label: 'Back to billing', act: 'newBill', ghost: true }] });
+  keepReceipt(TilloReceipt.fromCreditNote({ ...cn, shop: settings, customer_name: cn.customer_name ?? '' }, cnLink));
   rtDone = true;
 }
 
@@ -1942,7 +1949,7 @@ async function loadLabelsScreen() {
   const [cats, batches] = await Promise.all([api('api/categories'), api('api/import/batches')]);
   $('lbCat').innerHTML = '<option value="">Every category</option>' + cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   $('lbBatch').innerHTML = batches.filter((b) => b.items).map((b) => `<option value="${b.id}">${esc(b.file_name)} · ${esc(b.created_at.slice(0, 10))} (${fmtN(b.items)})</option>`).join('') || '<option value="">No imports yet</option>';
-  $('lbPart').value = lbCfg.part_size;
+  $('lbPart').value = lbCfg.part_size; drawReceiptForm();
   drawLabelForms(); drawLbSummary();
 }
 const lbMsg = (t, ok) => msg($('lbMsg'), t, ok);
@@ -1992,7 +1999,7 @@ $('lbProfileDel').onclick = () => { if (lbCfg.profiles.length < 2) return lbMsg(
 $('lbTplNew').onclick = () => { lbCfg.templates.push({ ...JSON.parse(JSON.stringify(lbCfg.templates[lbSel.t])), name: 'New design' }); lbSel.t = lbCfg.templates.length - 1; drawLabelForms(); };
 $('lbTplReset').onclick = async () => { if (!confirm('Go back to the ready-made printer profiles and designs? Your changes are lost.')) return; lbCfg = LB.cleanConfig({ profiles: LB.READY.map((r) => r.profile), templates: LB.READY.map((r, i) => ({ ...r.template, profile: i })), part_size: lbCfg.part_size, receipt: lbCfg.receipt }); lbSel = { p: 0, t: 0 }; drawLabelForms(); };
 $('lbSave').onclick = async () => {
-  lbCfg.part_size = Number($('lbPart').value) || 250;
+  lbCfg.part_size = Number($('lbPart').value) || 250; readReceiptForm();
   try { lbCfg = await api('api/print/config', { method: 'PUT', body: lbCfg }); lbMsg('Saved.', true); drawLabelForms(); } catch (e) { lbMsg(esc(e.message)); }
 };
 $('openLabels').onclick = () => show('labels');
@@ -2060,23 +2067,9 @@ function labelCanvases(part, profile, template) {
   }
   return out;
 }
-// Put the labels in a hidden sheet, make the page the size of one label row, and open the print box. Each picture is exactly dots/DPI inches wide.
+// Put the labels in a hidden sheet, make the page the size of one label row, and open the print box (printsheet.js).
 async function printSheet(images, profile) {
-  const across = profile.across, wIn = images[0].w / profile.dpi, hIn = images[0].h / profile.dpi, gapIn = profile.hgap_mm / 25.4;
-  const pageW = profile.width_mm * across + profile.hgap_mm * (across - 1);
-  const style = document.createElement('style'); style.id = 'printStyle';
-  style.textContent = `@page { size: ${pageW}mm ${profile.height_mm}mm; margin: 0 } @media print { #printSheet .lrow { width:${pageW}mm; height:${profile.height_mm}mm; gap:${gapIn}in } #printSheet img { width:${wIn}in; height:${hIn}in; } html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact } }`;
-  document.head.appendChild(style);
-  const sheet = $('printSheet'); sheet.innerHTML = '';
-  for (let i = 0; i < images.length; i += across) {
-    const row = document.createElement('div'); row.className = 'lrow';
-    for (const im of images.slice(i, i + across)) { const el = new Image(); el.src = im.url; row.appendChild(el); }
-    sheet.appendChild(row);
-  }
-  await Promise.all([...sheet.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
-  document.body.classList.add('printing');
-  await new Promise((resolve) => { const done = () => { window.removeEventListener('afterprint', done); resolve(); }; window.addEventListener('afterprint', done); setTimeout(() => window.print(), 50); });
-  document.body.classList.remove('printing'); sheet.innerHTML = ''; style.remove();
+  await TilloPrint.printImages(images, { dpi: profile.dpi, pageWidthMm: profile.width_mm * profile.across + profile.hgap_mm * (profile.across - 1), pageHeightMm: profile.height_mm, across: profile.across, gapMm: profile.hgap_mm });
 }
 async function printPart(part) {
   if (!part) return;
@@ -2112,3 +2105,14 @@ function alignmentCanvas(p) {
 }
 $('lbGrid').onclick = async () => { const p = lbCfg.profiles[lbSel.p], c = alignmentCanvas(p); await printSheet([{ url: c.toDataURL(), w: c.width, h: c.height }], p); };
 $('lbPrn').onclick = () => { const p = lbCfg.profiles[lbSel.p], t = lbCfg.templates[lbSel.t], part = { no: 0, rows: [{ row: { id: 0, name: 'Test label', size: 'M', colour: 'Blue', sku: 'TEST-0001', price_paise: 99900, barcode: '10000001', qty: 1 }, copies: 1 }] }; lbRun = { ...(lbRun ?? {}), profile: p, template: t }; downloadTspl(part); };
+
+// ---- the receipt printer settings (in the print center)
+function drawReceiptForm() { const r = lbCfg.receipt; $('rcWidth').value = String(r.width_mm); $('rcFooter').value = r.footer; for (const [id, k] of [['rcLogo', 'logo'], ['rcQr', 'qr'], ['rcCut', 'cut'], ['rcDrawer', 'drawer']]) $(id).checked = !!r[k]; }
+function readReceiptForm() { lbCfg.receipt = { ...lbCfg.receipt, width_mm: Number($('rcWidth').value), footer: $('rcFooter').value, logo: $('rcLogo').checked, qr: $('rcQr').checked, cut: $('rcCut').checked, drawer: $('rcDrawer').checked }; }
+$('rcTest').onclick = async () => { readReceiptForm(); try { await TilloReceiptPrint.printTest(lbCfg.receipt); } catch (e) { lbMsg(esc(e.message)); } };
+$('rcFile').onclick = () => {
+  readReceiptForm(); const cfg = lbCfg.receipt, qr = (() => { const q = qrcode(0, 'M'); q.addData('https://fawlabs.in/tillo'); q.make(); return { n: q.getModuleCount(), dark: (r, c) => q.isDark(r, c) }; })();
+  const canvas = TilloReceipt.render(TilloReceipt.layoutTest(cfg, TilloLabelRender.measure, { qr }), { qr });
+  downloadBytes(TilloReceipt.escpos(canvas, cfg), 'tillo-receipt-test.bin', 'application/octet-stream');
+  lbMsg('Saved. Send this file to the receipt printer as raw data. It has not been tried on your printer yet.', true);
+};

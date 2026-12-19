@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tax invoice</title>
 <script src="theme.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="barcode.js"></script>
+<script src="labelrender.js"></script>
+<script src="printsheet.js"></script>
+<script src="receipt.js"></script>
+<script src="receiptprint.js"></script>
 <script src="pagebar.js" data-title="Invoice"></script>
 <style>
   body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #241a20; background: #f6f2f4; }
@@ -23,6 +29,7 @@
   button { padding: 10px 16px; font-size: 15px; margin: 12px 0 0; }
   .scroll { overflow-x: auto; }
   @media (max-width: 600px) { .page { padding: 12px; } table { font-size: 11px; } th, td { padding: 5px 2px; } h1 { font-size: 19px; } }
+  #rcpBtn { margin-left: 8px; }
   @media print { body { background: #fff; } button { display: none; } .page { padding: 0; } }
 </style>
 </head>
@@ -56,7 +63,8 @@ fetch('api/invoice/' + encodeURIComponent(token)).then(async (res) => {
       ${pay}${(b.credits || []).map((c) => `<div><span>Credit note ${esc(c.cn_no)}</span><span>${r(c.amount_paise)}</span></div>`).join('')}${b.due_paise > 0 ? `<div class="due"><span>Balance due</span><span>${r(b.due_paise)}</span></div>` : ''}
     </div>
     <p class="muted" style="margin-top:16px">Prices include GST. Tax inside the total: ${inter ? 'IGST ' + r(b.igst_paise) : 'CGST ' + r(b.cgst_paise) + ' + SGST ' + r(b.sgst_paise)}.</p>
-    <button class="printbtn" onclick="print()">Print</button>`;
+    <button class="printbtn" onclick="print()">Print</button> <button id="rcpBtn" type="button">Print receipt</button>`;
+  document.getElementById('rcpBtn').onclick = async () => { try { await TilloReceiptPrint.print(TilloReceipt.fromInvoice(b, location.href.split('&from=')[0])); } catch (e) { alert('The receipt could not be printed: ' + e.message); } };
 }).catch((e) => { document.getElementById('page').innerHTML = '<div style="padding:28px 12px;text-align:center"><h2 style="margin:0 0 6px">This invoice link is not working</h2><p class="muted" style="margin:0">It may have been copied wrongly or removed. Please ask the shop to send it again.</p></div>'; });
 </script>
 </body>

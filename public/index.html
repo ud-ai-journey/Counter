@@ -627,6 +627,13 @@
         <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" id="lbTplNew" type="button">+ New design</button><button class="ghost" id="lbTplReset" type="button">Reset to the ready-made designs</button></div></div>
       <div class="card"><strong>Preview, at the printer's real dots</strong><div id="lbWarn"></div><div id="lbPreview" style="margin-top:8px;overflow:auto;background:#fff;border:1px solid var(--line);padding:8px;text-align:center"></div>
         <div class="muted" id="lbPreviewInfo"></div></div>
+      <div class="card"><strong>The receipt printer (80 mm roll)</strong>
+        <label for="rcWidth">Print width</label><select id="rcWidth"><option value="72">72 mm (an 80 mm roll)</option><option value="80">80 mm</option><option value="58">58 mm roll</option></select>
+        <label for="rcFooter">Message at the bottom</label><input id="rcFooter" maxlength="120">
+        <div class="row" style="min-height:44px"><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcLogo" style="width:22px;height:22px"> Shop logo</label><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcQr" style="width:22px;height:22px"> QR of the invoice</label></div>
+        <div class="row" style="min-height:44px"><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcCut" style="width:22px;height:22px"> Cut after printing</label><label style="margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="rcDrawer" style="width:22px;height:22px"> Open cash drawer</label></div>
+        <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="ghost" id="rcTest" type="button">Print a receipt test page</button><button class="ghost" id="rcFile" type="button">Download a test file (ESC/POS)</button></div>
+        <p class="muted">Receipts print through the printer's Windows driver, with the paper set to your roll width. The test page has a ruler across the full width, a barcode, a QR, a line of Telugu and a cut mark.</p></div>
       <label for="lbPart">Labels in one part</label><input id="lbPart" inputmode="numeric">
       <button class="primary" id="lbSave">Save printer and label settings</button>
     </details>
@@ -662,6 +669,9 @@
 <script src="barcode.js"></script>
 <script src="labelengine.js"></script>
 <script src="labelrender.js"></script>
+<script src="printsheet.js"></script>
+<script src="receipt.js"></script>
+<script src="receiptprint.js"></script>
 <script src="vendor/zxing-library.min.js"></script>
 <script src="vendor/zxing-browser.min.js"></script>
 <script src="vendor/qrcode.js"></script>

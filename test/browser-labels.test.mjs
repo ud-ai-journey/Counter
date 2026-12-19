@@ -53,6 +53,6 @@ test('the Stock screen print button goes to the print center with the ticks carr
   await page.waitFor(`document.getElementById('printSel')`, 'stock');
   await page.eval(`drawPickBar(); document.getElementById('printSel').click()`);
   await page.waitFor(`nav.current() === 'labels'`, 'the print center');
-  assert.match(await page.eval(`document.getElementById('lbSummary').textContent`), /1 size ticked/);
+  await page.waitFor(`/1 size ticked/.test(document.getElementById('lbSummary').textContent)`, 'the ticks to show');
   await page.close();
 });
