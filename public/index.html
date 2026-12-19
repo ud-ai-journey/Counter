@@ -159,6 +159,11 @@
   .donecard h2 { margin:0 0 4px; }
   .donelist { text-align:left; }
   .donelist .row { padding:6px 0; border-bottom:1px solid var(--line); } .donelist .row:last-child { border-bottom:0; }
+  .choices { display:grid; gap:8px; }
+  .choice { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:14px; padding:12px 14px; font:inherit; display:flex; flex-direction:column; gap:3px; min-height:44px; }
+  .choice b { font-size:15px; } .choice span { font-size:13px; color:var(--muted); font-weight:400; }
+  .choice.on { border-color:var(--brand); box-shadow:0 0 0 3px var(--accent-soft); }
+  .chip-on { background:var(--brand) !important; color:var(--on-brand) !important; border-color:var(--brand) !important; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -245,22 +250,42 @@
 
   <section id="add" hidden>
     <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
-    <h2>Add product</h2>
+    <h2 id="addTitle">Add product</h2>
     <div id="addMsg"></div>
-    <label>Product name</label><input id="pName" placeholder="e.g. Cotton kurti">
-    <label>Category</label><input id="pCat" placeholder="e.g. Kurti, Saree, Blouse">
-    <div class="grid2">
-      <div><label>HSN code</label><input id="pHsn" inputmode="numeric"></div>
-      <div><label>GST %</label><input id="pGst" inputmode="decimal" value="5"></div>
+    <div id="addTop">
+      <label for="pName">Product name</label><input id="pName" placeholder="e.g. Cotton kurti" autocomplete="off">
+      <label for="pCat">Category</label>
+      <select id="pCat"></select>
+      <div id="newCatBox" hidden class="card soft" style="margin-top:8px">
+        <label for="pCatNew" style="margin-top:0">New category name</label>
+        <div class="row" style="gap:8px"><input id="pCatNew" maxlength="60" placeholder="e.g. Pattu lehenga" autocomplete="off"><button class="ghost" id="pCatAdd" type="button" style="flex:none">Add</button></div>
+      </div>
+      <div class="grid2">
+        <div><label for="pHsn">HSN code</label><input id="pHsn" inputmode="numeric" placeholder="optional"></div>
+        <div><label for="pGst">GST %</label><input id="pGst" inputmode="decimal" value="5"></div>
+      </div>
+      <label for="pStyle">Style code</label>
+      <input id="pStyle" autocapitalize="characters" autocomplete="off" placeholder="made for you">
+      <div class="muted" style="margin-top:4px">Your own short name for this product, like KUR-0012. Each size and colour gets its own code from it.</div>
+      <label>How is it sold?</label>
+      <div class="choices" id="pKindPick">
+        <button type="button" class="choice on" data-kind="variant"><b>Many of the same item</b><span>I have several pieces of each size and colour (kurtis, blouses). I will enter how many.</span></button>
+        <button type="button" class="choice" data-kind="piece"><b>Only one piece</b><span>Each one is different and sold once (a designer saree).</span></button>
+      </div>
     </div>
-    <label>How is it sold?</label>
-    <select id="pKind">
-      <option value="variant">Many pieces per size/colour (kurtis, blouses)</option>
-      <option value="piece">Each piece is unique (most sarees)</option>
-    </select>
-    <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="pNoStock" style="width:auto"> Stock arrives on a supplier bill (don't count it yet)</label>
-    <div id="vars"></div>
-    <button class="ghost" id="addVar" style="margin-top:12px">+ Add another size / colour</button>
+    <label for="pSizes" id="sizesLbl">Sizes</label>
+    <input id="pSizes" placeholder="Type sizes with commas: S, M, L, XL" autocomplete="off" autocapitalize="characters">
+    <div class="chips" id="sizeChips"></div>
+    <label for="pColours">Colours (optional)</label>
+    <input id="pColours" placeholder="Red, Blue, Green" autocomplete="off">
+    <div id="gridBox" hidden>
+      <h2 style="margin-top:18px">Price for each size</h2>
+      <p class="muted" style="margin:0 0 6px">Each row gets its own barcode and its own price. Prices include GST.</p>
+      <div class="card soft"><label for="samePrice" style="margin-top:0">Same price for all</label>
+        <div class="row" style="gap:8px"><input id="samePrice" inputmode="decimal" placeholder="₹"><button class="ghost" id="samePriceBtn" type="button" style="flex:none">Fill all</button></div></div>
+      <div id="vars"></div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px"><input type="checkbox" id="pNoStock" style="width:auto;margin-top:3px"> <span>I'll add the quantity later, when I record the supplier's bill</span></label>
     <button class="primary cta" id="save">Save and make barcodes</button>
   </section>
   <section id="buy" hidden>
@@ -412,7 +437,7 @@
     </div>
     <div class="card" id="secCard"></div>
     <div data-admin>
-    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button></div>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button></div>
     <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
     <h2 style="margin-top:24px">Shop details</h2>
     <p class="muted">These appear on every invoice.</p>
@@ -473,6 +498,16 @@
     <p class="muted">Who did what, newest first. Failed sign-ins are shown in red.</p>
     <div id="activityList"></div>
   </section>
+  <section id="categories" hidden>
+    <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
+    <h2>Categories</h2>
+    <p class="muted">The list shown when you add a product. Renaming a category renames it on every product in it. Hiding one only takes it off the list; products already in it stay as they are.</p>
+    <div id="catMsg"></div>
+    <div id="catList"></div>
+    <h2 style="margin-top:20px;font-size:18px">Add a category</h2>
+    <div class="row" style="gap:8px"><input id="catNew" maxlength="60" placeholder="e.g. Pattu lehenga" autocomplete="off"><button class="ghost" id="catAdd" type="button" style="flex:none">Add</button></div>
+  </section>
+
   <section id="done" hidden>
     <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
     <div id="doneBody"></div>
@@ -491,6 +526,7 @@
 <script src="vendor/zxing-browser.min.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="nav.js"></script>
+<script src="listparse.js"></script>
 <script src="twofactor.js"></script>
 <script src="auth.js"></script>
 </body>

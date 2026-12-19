@@ -2,6 +2,8 @@
 // a Cloudflare Durable Object's SQLite in production). A "db" here is anything with:
 //   prepare(sql) -> { run(...args), get(...args), all(...args) }     exec(sql)     and optionally transaction(fn)
 
+import { backfillCatalog } from './catalog.mjs';
+
 export const SCHEMA = `
     create table if not exists products (
       id integer primary key,
@@ -37,6 +39,18 @@ export const SCHEMA = `
       ('address', ''), ('phone', ''), ('invoice_prefix', 'INV'),
       ('service_hsn', '9988'), ('service_gst_rate', '5'), ('next_order', '1'), ('return_days', '7'),
       ('theme', 'tillo'), ('brand_color', ''), ('tagline', ''), ('require_2fa', 'admins'), ('logo_v', '');
+
+    -- The shop's own category list (Saree, Kurti...). products.category keeps the name as text too, so reports never change when this is edited.
+    create table if not exists categories (
+      id integer primary key,
+      name text not null unique collate nocase,
+      prefix text not null default '',      -- letters that start style codes: KUR-0012
+      hsn text not null default '',         -- default HSN for new products in this category
+      gst_rule_id integer,                  -- default tax rule for goods in this category (see gst_rules)
+      sort integer not null default 0,
+      active integer not null default 1,
+      created_at text not null default (datetime('now'))
+    );
 
     create table if not exists customers (
       id integer primary key,
@@ -280,6 +294,15 @@ export function migrate(db) {
   addColumn('users', 'totp_enabled', 'integer not null default 0');
   addColumn('users', 'totp_last_step', 'integer not null default 0');     // newest 30-second step already used, so a code cannot be used twice
   addColumn('users', 'pw_must_change', 'integer not null default 0');     // set after an operator recovery: choose a new password first
+  // Categories, style codes and SKUs. Old products get them once, below.
+  addColumn('products', 'category_id', 'integer references categories(id)');
+  addColumn('products', 'style_code', 'text');                            // the product's own reference, e.g. KUR-0012
+  addColumn('items', 'sku', 'text');                                      // one size and colour of it, e.g. KUR-0012-M-BLU
+  db.exec(`create unique index if not exists products_style on products (style_code) where style_code is not null;
+    create unique index if not exists items_sku on items (sku) where sku is not null;
+    create index if not exists items_product on items (product_id);
+    create index if not exists products_category on products (category_id);`);
+  backfillCatalog(db);
 }
 
 const depth = new WeakMap();

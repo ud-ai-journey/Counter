@@ -6,6 +6,7 @@ import * as orders from './orders.mjs';
 import * as returns from './returns.mjs';
 import * as reports from './reports.mjs';
 import * as logo from './logo.mjs';
+import * as catalog from './catalog.mjs';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
@@ -16,8 +17,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 const { Bad } = billing;
 
-const itemSelect = `select i.id, i.kind, i.size, i.colour, i.price_paise, i.price_paise / 100.0 as price, i.qty, i.barcode, i.last_cost_paise, i.active,
-  p.id as product_id, p.name, p.category, p.hsn, p.gst_rate
+const itemSelect = `select i.id, i.kind, i.size, i.colour, i.price_paise, i.price_paise / 100.0 as price, i.qty, i.barcode, i.sku, i.last_cost_paise, i.active,
+  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate
   from items i join products p on p.id = i.product_id`;
 
 export function createApi(db) {
@@ -45,6 +46,38 @@ export function createApi(db) {
       return row;
     },
 
+    // Items for a product, one per size-and-colour row. Each row has its own price, quantity, barcode and SKU.
+    makeItems(pid, style, kind, variants, noStock) {
+      if (!variants.length) throw new Bad('Add at least one size or colour');
+      if (variants.length > 100) throw new Bad('That is too many sizes and colours at once (most is 100). Add the rest as a second step.');
+      const seen = new Set(db.prepare('select size, colour from items where product_id = ? and active = 1').all(pid).map((r) => `${r.size.toLowerCase()}|${r.colour.toLowerCase()}`));
+      const takenSku = new Set(), made = [];
+      for (const v of variants) {
+        const size = String(v.size ?? '').replace(/\s+/g, ' ').trim(), colour = String(v.colour ?? '').replace(/\s+/g, ' ').trim();
+        if (/[,;]/.test(size) || /[,;]/.test(colour)) throw new Bad('Put one size (and one colour) in each row. Type sizes like S, M, L in the sizes box and each one gets its own row, barcode and price.');
+        if (size.length > 30 || colour.length > 30) throw new Bad('A size or colour name is too long (30 letters at most)');
+        const key = `${size.toLowerCase()}|${colour.toLowerCase()}`;
+        if ((size || colour) && seen.has(key)) throw new Bad(`${[size, colour].filter(Boolean).join(' ') || 'This item'} is listed twice for this product`);
+        seen.add(key);
+        if (v.price === undefined || v.price === null || String(v.price).trim() === '') throw new Bad(`Enter a price for ${[size, colour].filter(Boolean).join(' ') || 'every item'}`);
+        const price = toPaise(num(v.price, 'Price'));
+        // A unique piece is always exactly one; a variant takes the quantity received.
+        const qty = noStock ? 0 : kind === 'piece' ? 1 : int(v.qty ?? 0, 'Quantity');
+        let sku;
+        if (v.sku !== undefined && String(v.sku).trim() !== '') {
+          sku = catalog.cleanSku(v.sku);
+          if (takenSku.has(sku) || db.prepare('select 1 from items where sku = ?').get(sku)) throw new Bad(`The SKU ${sku} is already used`);
+        } else sku = catalog.uniqueSku(db, catalog.skuBase(style, size, colour), takenSku);
+        takenSku.add(sku);
+        const barcode = nextBarcode(db);
+        const id = Number(db.prepare('insert into items (product_id, kind, size, colour, price_paise, qty, barcode, sku) values (?,?,?,?,?,?,?,?)')
+          .run(pid, kind, size, colour, price, qty, barcode, sku).lastInsertRowid);
+        if (qty) db.prepare('insert into stock_moves (item_id, delta, reason) values (?,?,?)').run(id, qty, 'Opening stock');
+        made.push(id);
+      }
+      return made;
+    },
+
     createProduct(body) {
       const name = String(body.name ?? '').trim();
       if (!name) throw new Bad('Product name is required');
@@ -53,21 +86,49 @@ export function createApi(db) {
       if (!variants.length) throw new Bad('Add at least one size or colour');
       const gst = num(body.gst_rate ?? 5, 'GST rate');
       return tx(db, () => {
-        const pid = Number(db.prepare('insert into products (name, category, hsn, gst_rate) values (?,?,?,?)')
-          .run(name, String(body.category ?? '').trim(), String(body.hsn ?? '').trim(), gst).lastInsertRowid);
-        const made = [];
-        for (const v of variants) {
-          const price = toPaise(num(v.price, 'Price'));
-          // A unique piece is always exactly one; a variant takes the quantity received.
-          const qty = body.no_stock === true ? 0 : kind === 'piece' ? 1 : int(v.qty ?? 0, 'Quantity');
-          const barcode = nextBarcode(db);
-          const id = Number(db.prepare('insert into items (product_id, kind, size, colour, price_paise, qty, barcode) values (?,?,?,?,?,?,?)')
-            .run(pid, kind, String(v.size ?? '').trim(), String(v.colour ?? '').trim(), price, qty, barcode).lastInsertRowid);
-          if (qty) db.prepare('insert into stock_moves (item_id, delta, reason) values (?,?,?)').run(id, qty, 'Opening stock');
-          made.push(id);
-        }
-        return made.map((id) => db.prepare(`${itemSelect} where i.id = ?`).get(id));
+        const cat = catalog.resolveCategory(db, body);
+        const hsn = String(body.hsn ?? '').trim() || cat?.hsn || '';
+        let style = catalog.cleanStyleCode(body.style_code);
+        if (style && db.prepare('select 1 from products where style_code = ?').get(style)) throw new Bad(`The style code ${style} is already used`);
+        if (!style) style = catalog.suggestStyleCode(db, cat?.prefix || 'ITM');
+        const pid = Number(db.prepare('insert into products (name, category, category_id, hsn, gst_rate, style_code) values (?,?,?,?,?,?)')
+          .run(name, cat?.name ?? '', cat?.id ?? null, hsn, gst, style).lastInsertRowid);
+        return this.makeItems(pid, style, kind, variants, body.no_stock === true).map((id) => db.prepare(`${itemSelect} where i.id = ?`).get(id));
       });
+    },
+
+    // Add more sizes or colours to a product that already exists.
+    addItems(productId, body) {
+      const p = db.prepare('select * from products where id = ?').get(productId);
+      if (!p) throw new Bad('Product not found');
+      const kind = body.kind ? (body.kind === 'piece' ? 'piece' : 'variant') : (db.prepare('select kind from items where product_id = ? limit 1').get(productId)?.kind ?? 'variant');
+      return tx(db, () => this.makeItems(productId, p.style_code || catalog.suggestStyleCode(db, 'ITM'), kind, Array.isArray(body.variants) ? body.variants : [], body.no_stock === true)
+        .map((id) => db.prepare(`${itemSelect} where i.id = ?`).get(id)));
+    },
+
+    updateProduct(id, body) {
+      const p = db.prepare('select * from products where id = ?').get(id);
+      if (!p) throw new Bad('Product not found');
+      return tx(db, () => {
+        let { name, category, category_id, hsn, style_code } = p;
+        if (body.name !== undefined) { name = String(body.name).trim(); if (!name) throw new Bad('Product name is required'); }
+        if (body.category_id !== undefined || body.category !== undefined) { const c = catalog.resolveCategory(db, body); category = c?.name ?? ''; category_id = c?.id ?? null; }
+        if (body.hsn !== undefined) hsn = String(body.hsn).trim();
+        if (body.style_code !== undefined) {
+          style_code = catalog.cleanStyleCode(body.style_code) || p.style_code;
+          if (style_code !== p.style_code && db.prepare('select 1 from products where style_code = ? and id != ?').get(style_code, id)) throw new Bad(`The style code ${style_code} is already used`);
+        }
+        db.prepare('update products set name = ?, category = ?, category_id = ?, hsn = ?, style_code = ? where id = ?').run(name, category, category_id, hsn, style_code, id);
+        return db.prepare('select id, name, category, category_id, hsn, gst_rate, style_code from products where id = ?').get(id);
+      });
+    },
+
+    setSku(id, body) {
+      const sku = catalog.cleanSku(body.sku);
+      if (db.prepare('select 1 from items where sku = ? and id != ?').get(sku, id)) throw new Bad(`The SKU ${sku} is already used`);
+      const r = db.prepare('update items set sku = ? where id = ?').run(sku, id);
+      if (!r.changes) throw new Bad('Item not found');
+      return db.prepare(`${itemSelect} where i.id = ?`).get(id);
     },
 
     adjustStock(id, body) {
@@ -244,6 +305,7 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/items$/, 'user', (c) => hideCost(c.user, api.listItems(c.url.searchParams.get('q') ?? ''))],
     ['GET', /^\/api\/lookup$/, 'user', (c) => hideCost(c.user, api.lookup(c.url.searchParams.get('code') ?? ''))],
     ['GET', /^\/api\/settings$/, 'user', () => billing.getSettings(db)],
+    ['GET', /^\/api\/categories$/, 'user', () => catalog.listCategories(db)],
     ['POST', /^\/api\/bills$/, 'user', async (c) => { const body = await c.body();
       // Work lines and order advances belong to delivering an order. Accepting them here would let a hand-made request bill any price, or use another order's advance.
       if (body.service_lines !== undefined || body.order_id !== undefined) throw new Bad('Bill work through its order: open the order and press Deliver');
@@ -270,6 +332,13 @@ export function createApp(db, options = {}) {
 
     // ---- admin only
     ['POST', /^\/api\/products$/, 'admin', async (c) => [201, api.createProduct(await c.body())], (c, r) => `Added product "${r[0]?.name}" (${r.length} item${r.length === 1 ? '' : 's'})`],
+    ['GET', /^\/api\/style-code$/, 'admin', (c) => { const cat = catalog.resolveCategory(db, { category_id: c.url.searchParams.get('category_id') || undefined }); return { style_code: catalog.suggestStyleCode(db, cat?.prefix || 'ITM') }; }],
+    ['PUT', /^\/api\/products\/(\d+)$/, 'admin', async (c) => api.updateProduct(id(c.m), await c.body()), (c) => `Product #${id(c.m)} changed: ${c.bodyText}`],
+    ['POST', /^\/api\/products\/(\d+)\/items$/, 'admin', async (c) => [201, api.addItems(id(c.m), await c.body())], (c, r) => `Added ${r.length} size${r.length === 1 ? '' : 's'} to "${r[0]?.name}"`],
+    ['PUT', /^\/api\/items\/(\d+)\/sku$/, 'admin', async (c) => api.setSku(id(c.m), await c.body()), (c) => `SKU changed on item #${id(c.m)}: ${c.bodyText}`],
+    ['POST', /^\/api\/categories$/, 'admin', async (c) => [201, catalog.createCategory(db, await c.body())], (c, r) => `Added category ${r.name}`],
+    ['POST', /^\/api\/categories\/reorder$/, 'admin', async (c) => catalog.reorderCategories(db, (await c.body()).ids), () => 'Categories reordered'],
+    ['PUT', /^\/api\/categories\/(\d+)$/, 'admin', async (c) => catalog.updateCategory(db, id(c.m), await c.body()), (c) => `Category #${id(c.m)} changed: ${c.bodyText}`],
     ['GET', /^\/api\/labels$/, 'admin', (c) => api.labels(c.url.searchParams.get('items') ?? '')],
     ['POST', /^\/api\/items\/(\d+)\/stock$/, 'admin', async (c) => api.adjustStock(id(c.m), await c.body()), (c) => `Stock changed on item #${id(c.m)}: ${c.bodyText}`],
     ['PUT', /^\/api\/items\/(\d+)\/price$/, 'admin', async (c) => api.setPrice(id(c.m), await c.body()), (c) => `Price changed on item #${id(c.m)}: ${c.bodyText}`],

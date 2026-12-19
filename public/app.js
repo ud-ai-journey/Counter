@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'done'];
-const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity'];
-const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const TABS = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'done'];
+const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories'];
+const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -45,6 +45,7 @@ function render(tab) {
   if (tab !== 'bill') stopCamera();
   if (tab === 'stock') loadStock();
   if (tab === 'buy') loadBuy();
+  if (tab === 'add') startAdd();
   if (tab === 'orders') loadOrders();
   if (tab === 'orderNew') startOrder();
   if (tab === 'returns' && !rtBill) searchBills();
@@ -54,6 +55,7 @@ function render(tab) {
   if (tab === 'home') loadHome();
   if (tab === 'users') loadUsers();
   if (tab === 'activity') loadActivity();
+  if (tab === 'categories') loadCategoryAdmin();
   if (tab === 'done') drawDone();
   window.scrollTo(0, 0);
 }
@@ -87,10 +89,10 @@ api('api/settings').then((s) => { settings = s; Theme.remember(s); Theme.apply(s
 // ---- shared item card
 const describe = (i) => [i.size, i.colour].filter(Boolean).join(' · ');
 function itemCard(i, extra = '') {
-  const stockText = i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold') : `${i.qty} in stock`;
+  const stockText = i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold out') : `${i.qty} in stock`;
   return `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
     <div class="muted">${esc(describe(i)) || '&nbsp;'}</div></div><div class="price">${rupees(i.price)}</div></div>
-    <div class="row muted" style="margin-top:6px"><span><span class="tag">${i.kind === 'piece' ? 'Unique piece' : 'Variant'}</span> ${esc(i.barcode)}</span>
+    <div class="row muted" style="margin-top:6px"><span><span class="tag">${i.kind === 'piece' ? 'Only one piece' : 'Many pieces'}</span> ${esc(i.barcode)}</span>
     <span class="${i.qty > 0 ? 'good' : 'low'}">${stockText}</span></div>${extra}</div>`;
 }
 
@@ -297,43 +299,138 @@ $('printSel').onclick = () => {
   location.href = inApp('labels.html?items=' + [...picked].map(([id, n]) => `${id}:${n}`).join(','));
 };
 
-$('newProduct').onclick = () => show('add');
-
 // ================= ADD PRODUCT =================
-const vars = $('vars');
-function addVariantRow() {
-  const piece = $('pKind').value === 'piece';
-  const d = document.createElement('div');
-  d.className = 'var';
-  d.innerHTML = `<div class="grid2"><div><label>Size</label><input data-f="size" placeholder="M, L, Free"></div>
-    <div><label>Colour</label><input data-f="colour"></div>
-    <div><label>Price (with GST)</label><input data-f="price" inputmode="decimal"></div>
-    <div ${piece ? 'hidden' : ''}><label>Quantity received</label><input data-f="qty" inputmode="numeric" value="1"></div></div>`;
-  vars.appendChild(d);
+// Type sizes (and colours) with commas; a row appears for each, with its own price, quantity, SKU and (once saved) its own barcode.
+const { parseList, skuBase } = TilloList;
+let cats = [], addKind = 'variant', addRows = [], addRemoved = new Set(), addTarget = null, styleEdited = false, hsnEdited = false, addFresh = false;
+const SIZE_CHIPS = ['S', 'M', 'L', 'XL', 'XXL', 'Free'];
+const rowKey = (r) => `${r.size.toLowerCase()}|${r.colour.toLowerCase()}`;
+const rowName = (r) => [r.size, r.colour].filter(Boolean).join(' · ') || 'One item (no size or colour)';
+
+async function loadCategories() {
+  try { cats = await api('api/categories'); } catch (e) { cats = []; }
+  const keep = $('pCat').value;
+  $('pCat').innerHTML = '<option value="">No category</option>' + cats.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('') + '<option value="__new">+ Add new category</option>';
+  if ([...$('pCat').options].some((o) => o.value === keep)) $('pCat').value = keep;
 }
-$('addVar').onclick = addVariantRow;
-$('pKind').onchange = () => { vars.innerHTML = ''; addVariantRow(); };
-$('save').onclick = async () => {
-  const variants = [...vars.children].map((d) => Object.fromEntries([...d.querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value])));
+// Called by every button that starts a new product (or adds sizes to one). `target` is set when adding to a product that exists.
+function openAdd(target = null, { noStock = false } = {}) {
+  addFresh = true; addTarget = target; addNoStock = noStock;
+  show('add');
+}
+let addNoStock = false;
+async function startAdd() {
+  if (addFresh) {
+    addFresh = false;
+    for (const id of ['pName', 'pHsn', 'pStyle', 'pSizes', 'pColours', 'samePrice', 'pCatNew']) $(id).value = '';
+    $('pGst').value = '5'; $('pCat').value = ''; $('newCatBox').hidden = true; $('pNoStock').checked = addNoStock; msg($('addMsg'), '');
+    styleEdited = false; hsnEdited = false; addRows = []; addRemoved = new Set();
+    addKind = addTarget?.kind ?? 'variant';
+    $('addTop').hidden = !!addTarget;
+    $('addTitle').textContent = addTarget ? `Add sizes to ${addTarget.name}` : 'Add product';
+    $('save').textContent = addTarget ? 'Save the new sizes' : 'Save and make barcodes';
+  }
+  await loadCategories();
+  drawKind(); drawSizeChips(); rebuildGrid();
+  if (!addTarget && !$('pStyle').value) suggestStyle();
+}
+async function suggestStyle() {
+  if (styleEdited || addTarget) return;
+  const id = /^\d+$/.test($('pCat').value) ? $('pCat').value : '';
+  try { const r = await api('api/style-code' + (id ? '?category_id=' + id : '')); if (!styleEdited) { $('pStyle').value = r.style_code; refreshSkus(); } } catch (e) { /* the server makes one on save */ }
+}
+function drawKind() {
+  document.querySelectorAll('#pKindPick .choice').forEach((b) => b.classList.toggle('on', b.dataset.kind === addKind));
+  $('sizesLbl').textContent = addKind === 'piece' ? 'Sizes (leave empty for a saree)' : 'Sizes';
+}
+function drawSizeChips() {
+  const have = new Set(parseList($('pSizes').value).map((x) => x.toLowerCase()));
+  $('sizeChips').innerHTML = SIZE_CHIPS.map((z) => `<button type="button" class="ghost ${have.has(z.toLowerCase()) ? 'chip-on' : ''}" data-chip="${z}">${z}</button>`).join('');
+}
+function styleNow() { return addTarget ? (addTarget.style_code || '') : $('pStyle').value.trim().toUpperCase().replace(/\s+/g, ''); }
+function rebuildGrid() {
+  const sizes = parseList($('pSizes').value), colours = parseList($('pColours').value);
+  const combos = [];
+  for (const sz of sizes.length ? sizes : ['']) for (const co of colours.length ? colours : ['']) combos.push({ size: sz, colour: co });
+  const keys = new Set(combos.map(rowKey));
+  for (const k of [...addRemoved]) if (!keys.has(k)) addRemoved.delete(k);
+  const old = new Map(addRows.map((r) => [rowKey(r), r]));
+  addRows = combos.filter((c) => !addRemoved.has(rowKey(c))).slice(0, 100).map((c) => old.get(rowKey(c)) ?? { ...c, price: '', qty: '1', sku: '', skuEdited: false });
+  drawGrid();
+}
+function drawGrid() {
+  const piece = addKind === 'piece' && !addTarget || addTarget?.kind === 'piece', later = $('pNoStock').checked;
+  $('vars').innerHTML = addRows.length ? addRows.map((r, n) => `<div class="card var">
+    <div class="row"><strong>${esc(rowName(r))}</strong><button type="button" class="ghost" data-rm="${n}">Remove</button></div>
+    <div class="grid2"><div><label>Price (with GST)</label><input data-n="${n}" data-f="price" inputmode="decimal" placeholder="₹" value="${esc(r.price)}"></div>
+      <div ${piece || later ? 'hidden' : ''}><label>Quantity received</label><input data-n="${n}" data-f="qty" inputmode="numeric" value="${esc(r.qty)}"></div></div>
+    <label>SKU <span class="muted" style="font-weight:400">(made for you, you can change it)</span></label><input data-n="${n}" data-f="sku" autocapitalize="characters" value="${esc(r.skuEdited ? r.sku : skuBase(styleNow(), r.size, r.colour))}"></div>`).join('')
+    : '<p class="muted">All rows were removed. Type a size above to add one again.</p>';
+}
+function refreshSkus() { // style code changed: rows whose SKU nobody edited follow it
+  document.querySelectorAll('#vars [data-f=sku]').forEach((el) => { const r = addRows[el.dataset.n]; if (r && !r.skuEdited) el.value = skuBase(styleNow(), r.size, r.colour); });
+}
+$('pSizes').oninput = () => { drawSizeChips(); rebuildGrid(); };
+$('pColours').oninput = rebuildGrid;
+$('sizeChips').onclick = (e) => {
+  const z = e.target.dataset.chip; if (!z) return;
+  const have = parseList($('pSizes').value), at = have.findIndex((x) => x.toLowerCase() === z.toLowerCase());
+  if (at >= 0) have.splice(at, 1); else have.push(z);
+  $('pSizes').value = have.join(', '); drawSizeChips(); rebuildGrid();
+};
+$('pKindPick').onclick = (e) => { const b = e.target.closest('[data-kind]'); if (!b) return; addKind = b.dataset.kind; drawKind(); drawGrid(); };
+$('pNoStock').onchange = drawGrid;
+$('vars').oninput = (e) => {
+  const { n, f } = e.target.dataset; if (n === undefined) return;
+  addRows[n][f] = e.target.value; if (f === 'sku') addRows[n].skuEdited = e.target.value.trim() !== '';
+};
+$('vars').onclick = (e) => { if (e.target.dataset.rm === undefined) return; addRemoved.add(rowKey(addRows[e.target.dataset.rm])); addRows.splice(e.target.dataset.rm, 1); drawGrid(); };
+$('samePriceBtn').onclick = () => { if (!$('samePrice').value.trim()) return; for (const r of addRows) r.price = $('samePrice').value.trim(); drawGrid(); };
+$('pStyle').oninput = () => { styleEdited = true; refreshSkus(); };
+$('pHsn').oninput = () => { hsnEdited = true; };
+$('pCat').onchange = () => {
+  $('newCatBox').hidden = $('pCat').value !== '__new';
+  if ($('pCat').value === '__new') return $('pCatNew').focus();
+  const c = cats.find((x) => String(x.id) === $('pCat').value);
+  if (c?.hsn && !hsnEdited) $('pHsn').value = c.hsn;
+  suggestStyle();
+};
+$('pCatAdd').onclick = async () => {
   try {
-    const made = await api('api/products', { method: 'POST', body: {
-      name: $('pName').value, category: $('pCat').value, hsn: $('pHsn').value, gst_rate: $('pGst').value,
-      kind: $('pKind').value, no_stock: $('pNoStock').checked, variants } });
+    const c = await api('api/categories', { method: 'POST', body: { name: $('pCatNew').value } });
+    $('pCatNew').value = ''; $('newCatBox').hidden = true;
+    await loadCategories(); $('pCat').value = String(c.id); suggestStyle(); msg($('addMsg'), '');
+  } catch (e) { msg($('addMsg'), esc(e.message)); }
+};
+$('newProduct').onclick = () => openAdd();
+
+$('save').onclick = async () => {
+  const bad = addRows.find((r) => !(Number(r.price) > 0));
+  if (!addRows.length) return msg($('addMsg'), 'Add at least one size.');
+  if (bad) return msg($('addMsg'), `Enter a price for ${esc(rowName(bad))}.`);
+  if (!addTarget && !$('pName').value.trim()) return msg($('addMsg'), 'Enter the product name.');
+  if ($('pCat').value === '__new') return msg($('addMsg'), 'Type the new category and tap Add, or choose one from the list.');
+  const variants = addRows.map((r) => ({ size: r.size, colour: r.colour, price: r.price, qty: r.qty, ...(r.skuEdited ? { sku: r.sku } : {}) }));
+  $('save').disabled = true; msg($('addMsg'), '');
+  try {
+    const made = addTarget
+      ? await api(`api/products/${addTarget.product_id}/items`, { method: 'POST', body: { kind: addTarget.kind, no_stock: $('pNoStock').checked, variants } })
+      : await api('api/products', { method: 'POST', body: { name: $('pName').value, category_id: /^\d+$/.test($('pCat').value) ? $('pCat').value : undefined, hsn: $('pHsn').value, gst_rate: $('pGst').value,
+        style_code: styleEdited && $('pStyle').value.trim() ? $('pStyle').value : undefined, kind: addKind, no_stock: $('pNoStock').checked, variants } });
     const labelLink = inApp('labels.html?items=' + made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(','));
-    $('pName').value = ''; vars.innerHTML = ''; addVariantRow(); msg($('addMsg'), '');
-    showDone({ parent: 'stock', title: `${esc(made[0].name)} saved`, sub: `${made.length} item${made.length === 1 ? '' : 's'}, each with its own barcode`,
-      html: `<div class="card donelist">${made.map((m) => `<div class="row"><span>${esc(describe(m)) || 'Single item'}<div class="muted">Barcode ${esc(m.barcode)}</div></span><span style="text-align:right"><strong>${rupees(m.price)}</strong><div class="muted">${m.kind === 'piece' ? '1 piece' : m.qty + ' in stock'}</div></span></div>`).join('')}</div>`,
+    addFresh = true; addTarget = null; addNoStock = false;
+    showDone({ parent: 'stock', title: `${made[0].name} saved`, sub: `${made.length} ${made.length === 1 ? 'item' : 'items'}, each with its own barcode`,
+      html: `<div class="card donelist">${made.map((m) => `<div class="row"><span>${esc(describe(m)) || 'One item'}<div class="muted">Barcode ${esc(m.barcode)}${m.sku ? ' · ' + esc(m.sku) : ''}</div></span><span style="text-align:right"><strong>${rupees(m.price)}</strong><div class="muted">${m.kind === 'piece' ? '1 piece' : m.qty + ' in stock'}</div></span></div>`).join('')}</div>`,
       actions: [{ label: 'Print labels', href: labelLink, cta: true }, { label: 'Add another product', act: 'addAnother', ghost: true }, { label: 'Back to stock', act: 'toStock', ghost: true }] });
   } catch (e) {
     msg($('addMsg'), esc(e.message));
-  }
+  } finally { $('save').disabled = false; }
 };
-addVariantRow();
 
 DONE_ACTS.newBuy = () => show('buy');
 DONE_ACTS.newOrder = () => show('orderNew');
 DONE_ACTS.toOrders = () => show('orders');
-DONE_ACTS.addAnother = () => show('add');
+DONE_ACTS.addAnother = () => openAdd();
 DONE_ACTS.toStock = () => show('stock');
 
 // ================= DUES (customers + bills) =================
@@ -501,7 +598,7 @@ $('nsSave').onclick = async () => {
     $('bSupplier').value = s.id;
   } catch (e) { msg($('buyMsg'), esc(e.message)); }
 };
-$('bNewProduct').onclick = () => { $('pNoStock').checked = true; show('add'); };
+$('bNewProduct').onclick = () => openAdd(null, { noStock: true });
 
 let ftimer;
 $('bFind').oninput = () => {
@@ -875,7 +972,7 @@ $('rtFindNew').oninput = () => {
     const items = await api('api/items?q=' + encodeURIComponent(q));
     $('rtNewResults')._items = items;
     $('rtNewResults').innerHTML = items.slice(0, 8).map((i) => `<div class="card"><div class="row"><div><strong>${esc(i.name)}</strong>
-      <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold') : i.qty + ' in stock'}</div></div>
+      <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${i.kind === 'piece' ? (i.qty ? 'In stock' : 'Sold out') : i.qty + ' in stock'}</div></div>
       ${i.kind === 'piece' && i.qty < 1 ? '' : `<button class="ghost" data-xadd="${i.id}">Add</button>`}</div></div>`).join('') || '<p class="muted">No match.</p>';
   }, 200);
 };
@@ -1281,3 +1378,35 @@ async function drawSecurity() {
     catch (err) { TwoFA.msg($('secMsg'), err.message); }
   };
 }
+
+
+// ================= CATEGORIES (More) =================
+async function loadCategoryAdmin() {
+  const list = await api('api/categories');
+  $('catList').innerHTML = list.map((c, n) => `<div class="card" style="${c.active ? '' : 'opacity:.65'}"><div class="row"><div><strong>${esc(c.name)}</strong>
+      <div class="muted">${c.products} product${c.products === 1 ? '' : 's'} · codes start ${esc(c.prefix || '-')}${c.hsn ? ' · HSN ' + esc(c.hsn) : ''}${c.active ? '' : ' · hidden'}</div></div>
+      <span class="chipset"><button class="ghost" data-up="${c.id}" aria-label="Move up" ${n === 0 ? 'disabled' : ''}>↑</button><button class="ghost" data-down="${c.id}" aria-label="Move down" ${n === list.length - 1 ? 'disabled' : ''}>↓</button></span></div>
+    <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" data-rename="${c.id}" data-name="${esc(c.name)}">Rename</button>
+      <button class="ghost" data-hsn="${c.id}" data-cur="${esc(c.hsn)}">Default HSN</button>
+      <button class="ghost" data-toggle="${c.id}" data-to="${c.active ? 0 : 1}">${c.active ? 'Hide' : 'Show again'}</button></div></div>`).join('');
+  $('catList')._ids = list.map((c) => c.id);
+}
+$('catList').onclick = async (e) => {
+  const d = e.target.dataset;
+  try {
+    if (d.rename) { const name = prompt('New name for this category?', d.name); if (!name) return; await api(`api/categories/${d.rename}`, { method: 'PUT', body: { name } }); }
+    else if (d.hsn !== undefined && d.cur !== undefined) { const hsn = prompt('Default HSN code for new products in this category (leave empty for none)?', d.cur); if (hsn === null) return; await api(`api/categories/${d.hsn}`, { method: 'PUT', body: { hsn } }); }
+    else if (d.toggle) await api(`api/categories/${d.toggle}`, { method: 'PUT', body: { active: d.to === '1' } });
+    else if (d.up || d.down) {
+      const ids = [...$('catList')._ids], id = Number(d.up || d.down), at = ids.indexOf(id), to = d.up ? at - 1 : at + 1;
+      [ids[at], ids[to]] = [ids[to], ids[at]];
+      await api('api/categories/reorder', { method: 'POST', body: { ids } });
+    } else return;
+    msg($('catMsg'), ''); loadCategoryAdmin();
+  } catch (err) { msg($('catMsg'), esc(err.message)); }
+};
+$('catAdd').onclick = async () => {
+  try { await api('api/categories', { method: 'POST', body: { name: $('catNew').value } }); $('catNew').value = ''; msg($('catMsg'), 'Added.', true); loadCategoryAdmin(); }
+  catch (err) { msg($('catMsg'), esc(err.message)); }
+};
+$('openCategories').onclick = () => show('categories');

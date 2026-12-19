@@ -53,7 +53,7 @@ async function seeded(options) {
 
 test('every route is locked the way its table says, so a new route cannot be left open by accident', async () => {
   const s = await seeded();
-  const concrete = (p) => p.replace(/\\\//g, '/').replace(/[\^$]/g, '').replace('(\\d+)', '1').replace('([\\w-]+)', 'abc')
+  const concrete = (p) => p.replace(/\\\//g, '/').replace(/[\^$]/g, '').replaceAll('(\\d+)', '1').replaceAll('([\\w-]+)', 'abc')
     .replace('(sales-register|purchase-register|gst-summary|profit)', 'gst-summary').replace(/\\\./g, '.');
   const anon = s.browser();
   const counts = { public: 0, user: 0, admin: 0 };
@@ -780,4 +780,26 @@ test('every kind of activity-log entry has a plain name on the Activity screen (
   const names = read('public/app.js').match(/const LOG_NAMES = \{([\s\S]*?)\};/)[1];
   const missing = [...actions].filter((a) => !new RegExp(`\\b${a}\\s*:`).test(names));
   assert.deepEqual(missing, [], `these log entries would show a raw code word: ${missing.join(', ')}`);
+});
+
+test('categories and codes over HTTP: billers may read the list but not change it; every change is in the activity log', async () => {
+  const s = await seeded();
+  assert.equal((await s.biller.get('/api/categories')).status, 200);
+  assert.ok((await s.biller.get('/api/categories')).data.length >= 13);
+  for (const [m, p, b] of [['POST', '/api/categories', { name: 'Hijack' }], ['PUT', '/api/categories/1', { name: 'Hijack' }], ['POST', '/api/categories/reorder', { ids: [2, 1] }],
+    ['PUT', `/api/products/${s.item.product_id}`, { name: 'Hijack' }], ['POST', `/api/products/${s.item.product_id}/items`, { variants: [{ size: 'S', price: 1 }] }], ['PUT', `/api/items/${s.item.id}/sku`, { sku: 'HIJACK' }], ['GET', '/api/style-code']])
+    assert.equal((await s.biller.call(m, p, b)).status, 403, `${m} ${p}`);
+  const cat = (await s.owner.post('/api/categories', { name: 'Pattu lehenga' })).data;
+  assert.equal(cat.prefix, 'PAT');
+  const made = (await s.owner.post('/api/products', { name: 'Bridal lehenga', category_id: cat.id, variants: [{ size: 'M', price: 25000, qty: 1 }, { size: 'L', price: 26000, qty: 1 }] })).data;
+  assert.deepEqual(made.map((m) => m.sku), ['PAT-0001-M', 'PAT-0001-L']);
+  assert.equal((await s.owner.get(`/api/style-code?category_id=${cat.id}`)).data.style_code, 'PAT-0002');
+  assert.equal((await s.owner.put(`/api/items/${made[0].id}/sku`, { sku: 'bridal m' })).data.sku, 'BRIDALM');
+  assert.equal((await s.owner.put(`/api/items/${made[1].id}/sku`, { sku: 'BRIDALM' })).status, 400);
+  const added = await s.owner.post(`/api/products/${made[0].product_id}/items`, { variants: [{ size: 'XL', price: 27000, qty: 2 }] });
+  assert.equal(added.status, 201); assert.equal(added.data[0].sku, 'PAT-0001-XL');
+  assert.equal((await s.owner.post('/api/products', { name: 'Bad', variants: [{ size: 'M, L', price: 1 }] })).status, 400);
+  const log = (await s.owner.get('/api/audit?limit=50')).data.map((r) => r.detail).join('\n');
+  assert.match(log, /Added category Pattu lehenga/); assert.match(log, /SKU changed on item/); assert.match(log, /Added 1 size to "Bridal lehenga"/);
+  await s.close();
 });
