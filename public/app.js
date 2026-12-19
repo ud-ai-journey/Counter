@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'done'];
+const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'done'];
 const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories'];
-const NAV_OF = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const NAV_OF = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -31,7 +31,7 @@ const parentOf = (tab) => (tab === 'done' ? doneSpec?.parent : PARENT[tab]);
 const nav = TilloNav.createNav({
   history, location, tabs: TABS, rootOf: rootScreen, parentOf,
   allowed: (tab) => isAdmin() || !ADMIN_ONLY.includes(tab),
-  restorable: (tab) => (tab === 'done' ? !!doneSpec : true),
+  restorable: (tab) => (tab === 'done' ? !!doneSpec : tab !== 'scan'), // a reload cannot reopen the camera by itself
   onShow: render,
 });
 const show = (tab, opts) => nav.go(tab, opts);
@@ -42,7 +42,9 @@ function render(tab) {
   for (const s of TABS) $(s).hidden = s !== tab;
   const lit = tab === 'done' ? (doneSpec?.parent ?? rootScreen()) : (NAV_OF[tab] ?? tab);
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (NAV_OF[lit] ?? lit)));
-  if (tab !== 'bill') stopCamera();
+  if (tab !== 'scan') stopCamera();
+  if (tab === 'scan') startCamera();
+  if (tab === 'bill') renderCart();
   if (tab === 'stock') loadStock();
   if (tab === 'buy') loadBuy();
   if (tab === 'add') startAdd();
@@ -97,35 +99,46 @@ function itemCard(i, extra = '') {
 }
 
 // ================= BILL =================
+// Two states. REVIEW (this screen): the list of everything on the bill, with one customer, one discount, one payment and one Save.
+// SCAN (its own full-screen camera, see below): every item scanned is added to the same list, and the camera keeps running until Done.
 let cart = []; // {item, qty}
 let billKey = crypto.randomUUID(); // one per bill: a double tap on Save cannot make two bills
-let lastCode, lastAt = 0, reader, controls;
+const itemCache = new Map();       // barcode -> item, for this bill only (a repeat scan does not ask the server again)
+try { const saved = JSON.parse(sessionStorage.getItem('tillo_cart') || 'null'); if (saved?.cart?.length) { cart = saved.cart; billKey = saved.billKey || billKey; } } catch (e) { /* start empty */ }
+const keepCart = () => { try { sessionStorage.setItem('tillo_cart', JSON.stringify({ cart, billKey })); } catch (e) { /* private mode */ } };
 
-async function addByCode(code) {
-  try {
-    const item = await api('api/lookup?code=' + encodeURIComponent(code));
-    const line = cart.find((l) => l.item.id === item.id);
-    if (item.kind === 'piece' && (line || item.qty < 1)) {
-      return msg($('scanMsg'), `${esc(item.name)} ${item.qty < 1 ? 'is already sold' : 'is already on this bill'} (single piece).`);
-    }
-    if (line) line.qty++; else cart.push({ item, qty: 1 });
-    msg($('scanMsg'), '');
-    renderCart();
-  } catch (e) {
-    msg($('scanMsg'), `${esc(e.message)}: ${esc(code)}`);
-  }
+async function fetchItem(code) {
+  const key = String(code).trim();
+  if (itemCache.has(key)) return itemCache.get(key);
+  const item = await api('api/lookup?code=' + encodeURIComponent(key));
+  itemCache.set(key, item);
+  return item;
 }
-function subtotalPaise() { return cart.reduce((a, l) => a + l.item.price_paise * l.qty, 0); }
-function totalPaise() { return Math.max(subtotalPaise() - toPaise($('disc').value), 0); }
-function paidPaise() { return toPaise($('payCash').value) + toPaise($('payUpi').value) + toPaise($('payCard').value); }
+// Adds one item to the list. Returns what happened, so the camera can show it and the typed box can say it.
+function addToCart(item) {
+  const r = TilloCart.addItem(cart, item);
+  cart = r.cart; keepCart(); renderCart();
+  return r;
+}
+async function addByCode(code) { // typed, from a scanner gun, or read from a photo
+  try {
+    const r = addToCart(await fetchItem(code));
+    msg($('scanMsg'), r.kind === 'added' ? `${esc(r.text)}${r.warn ? ' · ' + esc(r.warn) : ''}` : esc(r.text), r.kind === 'added');
+  } catch (e) { msg($('scanMsg'), `${esc(e.message)}: ${esc(code)}`); }
+}
+const subtotalPaise = () => TilloCart.subtotal(cart);
+const totalPaise = () => Math.max(subtotalPaise() - toPaise($('disc').value), 0);
+const paidPaise = () => toPaise($('payCash').value) + toPaise($('payUpi').value) + toPaise($('payCard').value);
 
 function renderCart() {
   $('checkout').hidden = !cart.length;
-  $('cart').innerHTML = cart.map((l, n) => `<div class="card"><div class="row"><div><strong>${esc(l.item.name)}</strong>
+  $('camBtnTxt').textContent = cart.length ? 'Add more items with the camera' : 'Scan items with the camera';
+  $('cart').innerHTML = cart.length ? `<div class="row" style="margin-top:14px"><h2 style="margin:0;font-size:19px">On this bill</h2><span class="muted">${esc(TilloCart.summary(cart))}</span></div>` +
+    cart.map((l, n) => `<div class="card"><div class="row"><div style="min-width:0"><strong>${esc(l.item.name)}</strong>
     <div class="muted">${esc(describe(l.item))}</div></div><div class="price">${rp(l.item.price_paise * l.qty)}</div></div>
     <div class="row" style="margin-top:8px"><span class="muted">${rupees(l.item.price)} each${l.item.kind === 'variant' && l.qty > l.item.qty ? ` · <span class="low">only ${l.item.qty} in stock</span>` : ''}</span>
-    <span><button class="ghost" data-dec="${n}">−</button> <strong style="padding:0 8px">${l.qty}</strong>
-    ${l.item.kind === 'variant' ? `<button class="ghost" data-inc="${n}">+</button>` : ''} <button class="ghost" data-del="${n}">Remove</button></span></div></div>`).join('');
+    <span style="white-space:nowrap"><button class="ghost" data-dec="${n}" aria-label="One less">−</button> <strong style="padding:0 8px">${l.qty}</strong>
+    ${l.item.kind === 'variant' ? `<button class="ghost" data-inc="${n}" aria-label="One more">+</button>` : ''} <button class="ghost" data-del="${n}">Remove</button></span></div></div>`).join('') : '';
   renderTotals();
 }
 function renderTotals() {
@@ -137,11 +150,11 @@ function renderTotals() {
 }
 $('cart').onclick = (e) => {
   const d = e.target.dataset;
-  if (d.inc !== undefined) cart[d.inc].qty++;
-  else if (d.dec !== undefined) { if (--cart[d.dec].qty < 1) cart.splice(d.dec, 1); }
-  else if (d.del !== undefined) cart.splice(d.del, 1);
+  if (d.inc !== undefined) cart = TilloCart.changeQty(cart, Number(d.inc), +1);
+  else if (d.dec !== undefined) cart = TilloCart.changeQty(cart, Number(d.dec), -1);
+  else if (d.del !== undefined) cart = TilloCart.remove(cart, Number(d.del));
   else return;
-  renderCart();
+  keepCart(); renderCart();
 };
 for (const id of ['disc', 'payCash', 'payUpi', 'payCard']) $(id).oninput = renderTotals;
 $('checkout').onclick = (e) => {
@@ -155,7 +168,30 @@ $('checkout').onclick = (e) => {
 $('code').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && $('code').value.trim()) { addByCode($('code').value.trim()); $('code').value = ''; }
 });
-function stopCamera() { controls?.stop(); controls = null; $('video').hidden = true; $('camBtn').textContent = 'Open camera to scan'; }
+// Finding an item by its name (a label that will not scan): type, tap the one you want
+let nameTimer;
+$('nameQ').oninput = () => {
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(async () => {
+    const q = $('nameQ').value.trim();
+    if (!q) { $('nameResults').innerHTML = ''; return; }
+    try {
+      const items = (await api('api/items?limit=8&q=' + encodeURIComponent(q))).items;
+      $('nameResults')._items = items;
+      $('nameResults').innerHTML = items.map((i) => `<div class="card"><div class="row"><div style="min-width:0"><strong>${esc(i.name)}</strong>
+        <div class="muted">${esc(describe(i))} · ${rupees(i.price)} · ${stockWord(i)}</div></div>
+        ${i.kind === 'piece' && i.qty < 1 ? '<span class="low">Sold out</span>' : `<button class="ghost" data-nadd="${i.id}">Add</button>`}</div></div>`).join('') || '<p class="muted">No item matches. Try fewer words.</p>';
+    } catch (err) { msg($('scanMsg'), esc(err.message)); }
+  }, 250);
+};
+$('nameResults').onclick = (e) => {
+  const id = Number(e.target.dataset.nadd); if (!id) return;
+  const item = $('nameResults')._items.find((i) => i.id === id);
+  const r = addToCart(item);
+  itemCache.set(item.barcode, item);
+  msg($('scanMsg'), r.kind === 'added' ? esc(r.text) : esc(r.text), r.kind === 'added');
+  if (r.kind === 'added') { $('nameQ').value = ''; $('nameResults').innerHTML = ''; }
+};
 // Fallback that works on any phone: take a photo with the phone's own camera (sharp, properly focused) and read the barcode from it.
 $('photoIn').onchange = async (e) => {
   const file = e.target.files[0]; e.target.value = '';
@@ -170,8 +206,41 @@ $('photoIn').onchange = async (e) => {
   } catch (err) { msg($('scanMsg'), 'No barcode found in that photo. Get closer so the bars fill most of the picture, hold steady, and try again.'); }
   finally { URL.revokeObjectURL(url); }
 };
-$('camBtn').onclick = async () => {
-  if (controls) return stopCamera();
+
+// ---- SCAN: the camera fills the screen and stays on while items are scanned one after another
+let reader, controls, gate = TilloCart.scanGate(900), busy = new Set(), toastTimer, audio;
+let muted = localStorage.getItem('tillo_mute') === '1';
+const drawMute = () => { $('scanMute').textContent = muted ? 'Beep off' : 'Beep on'; };
+$('scanMute').onclick = () => { muted = !muted; localStorage.setItem('tillo_mute', muted ? '1' : '0'); drawMute(); };
+function beep() {
+  if (muted) return;
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 1040; g.gain.value = 0.08; o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.09);
+  } catch (e) { /* no sound on this phone: the picture and the message still show */ }
+}
+function scanFeedback(kind, text) { // kind: ok | warn   (green frame, or amber)
+  const f = $('scanFrame'), t = $('scanToast');
+  f.classList.remove('hit', 'miss'); void f.offsetWidth; f.classList.add(kind === 'ok' ? 'hit' : 'miss');
+  setTimeout(() => f.classList.remove('hit', 'miss'), 450);
+  t.textContent = text; t.className = `scanToast on ${kind}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = 'scanToast'; }, 2400);
+  if (kind === 'ok') { navigator.vibrate?.(60); beep(); } else navigator.vibrate?.([40, 60, 40]);
+}
+const drawScanCount = () => { $('scanCount').textContent = TilloCart.summary(cart); $('scanDone').textContent = cart.length ? 'Done' : 'Close'; };
+async function onDetect(code) {
+  if (!gate(code) || busy.has(code)) return; // one scan per label showing
+  busy.add(code);
+  try {
+    const r = addToCart(await fetchItem(code));
+    scanFeedback(r.kind === 'added' ? 'ok' : 'warn', r.kind === 'added' && r.warn ? `${r.text} · ${r.warn}` : r.text);
+  } catch (e) {
+    scanFeedback('warn', /barcode/i.test(e.message) ? 'No item has this barcode' : e.message);
+  } finally { busy.delete(code); drawScanCount(); }
+}
+async function startCamera() {
+  drawMute(); drawScanCount(); gate = TilloCart.scanGate(900);
   try {
     if (!reader) {
       // Our labels are Code 128. Looking only for the formats a shop really uses, and trying harder, finds them far more often than the default "look for everything".
@@ -180,24 +249,19 @@ $('camBtn').onclick = async () => {
       hints.set(Z.DecodeHintType.TRY_HARDER, true);
       reader = new ZXingBrowser.BrowserMultiFormatReader(hints, 120);
     }
-    $('video').hidden = false;
-    $('camBtn').textContent = 'Close camera';
     // Ask for a sharp picture: the default is often 640x480, too coarse for a small label.
     const video = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] };
-    controls = await reader.decodeFromConstraints({ video }, $('video'), (result) => {
-      if (!result) return;
-      const code = result.getText();
-      // The camera sees one label many times a second; act once.
-      if (code === lastCode && Date.now() - lastAt < 2500) return;
-      lastCode = code; lastAt = Date.now();
-      navigator.vibrate?.(60);
-      addByCode(code);
-    });
+    const c = await reader.decodeFromConstraints({ video }, $('video'), (result) => { if (result) onDetect(result.getText()); });
+    if (nav.current() !== 'scan') c.stop(); else controls = c; // the person left while the camera was still opening
   } catch (e) {
-    stopCamera();
-    msg($('scanMsg'), `Camera did not open (${esc(e.message)}). The page must be opened over https with camera access allowed. You can still type the number.`);
+    scanFeedback('warn', 'The camera did not open');
+    msg($('scanMsg'), `Camera did not open (${esc(e.message)}). The page must be opened over https with camera access allowed. You can still type the number or search by name.`);
+    goBack();
   }
-};
+}
+function stopCamera() { controls?.stop(); controls = null; }
+$('camBtn').onclick = () => show('scan');
+$('scanDone').onclick = $('scanClose').onclick = () => goBack();
 
 // Customer lookup as the mobile number is typed
 let ctimer;
@@ -231,7 +295,7 @@ $('saveBill').onclick = async () => {
 };
 
 function resetBill() {
-  cart = []; billKey = crypto.randomUUID();
+  cart = []; billKey = crypto.randomUUID(); itemCache.clear(); keepCart(); $('nameQ').value = ''; $('nameResults').innerHTML = ''; $('code').value = '';
   for (const id of ['disc', 'mobile', 'cname', 'payCash', 'payUpi', 'payCard']) $(id).value = '';
   $('inter').checked = false; $('cInfo').textContent = ''; $('billMsg').innerHTML = ''; $('scanMsg').innerHTML = '';
   renderCart();

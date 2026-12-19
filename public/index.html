@@ -159,6 +159,18 @@
   .donecard h2 { margin:0 0 4px; }
   .donelist { text-align:left; }
   .donelist .row { padding:6px 0; border-bottom:1px solid var(--line); } .donelist .row:last-child { border-bottom:0; }
+  /* the camera while scanning: the whole screen, with a frame that flashes green on every item, a message, and a running count */
+  .scanner { position:fixed; inset:0; z-index:30; background:#000; color:#fff; }
+  .scanner video { position:absolute; inset:0; width:100%; height:100%; border-radius:0; aspect-ratio:auto; object-fit:cover; }
+  .scanFrame { position:absolute; inset:12px 12px 120px; border:3px solid rgba(255,255,255,.55); border-radius:18px; pointer-events:none; transition:border-color .15s, box-shadow .15s; }
+  .scanFrame.hit { border-color:#3ddc84; box-shadow:0 0 0 6px rgba(61,220,132,.35), inset 0 0 0 999px rgba(61,220,132,.16); }
+  .scanFrame.miss { border-color:#ffb74d; box-shadow:0 0 0 6px rgba(255,183,77,.3); }
+  .scanTop { position:absolute; top:calc(10px + env(safe-area-inset-top)); left:10px; right:10px; display:flex; justify-content:space-between; gap:8px; }
+  .scanBtn { min-height:44px; min-width:44px; border:0; border-radius:12px; padding:0 16px; font:inherit; font-weight:700; color:#fff; background:rgba(0,0,0,.55); }
+  .scanToast { position:absolute; left:14px; right:14px; bottom:calc(112px + env(safe-area-inset-bottom)); text-align:center; font-weight:700; font-size:17px; padding:12px 14px; border-radius:14px; background:rgba(0,0,0,.78); color:#fff; opacity:0; transform:translateY(8px); transition:opacity .15s, transform .15s; pointer-events:none; }
+  .scanToast.on { opacity:1; transform:none; } .scanToast.ok { background:rgba(23,121,74,.92); } .scanToast.warn { background:rgba(168,95,0,.94); }
+  .scanBottom { position:absolute; left:0; right:0; bottom:0; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); background:linear-gradient(transparent, rgba(0,0,0,.8)); }
+  .scanCount { font-weight:800; font-size:18px; } .scanDone { min-height:52px; min-width:120px; border:0; border-radius:14px; padding:0 26px; font:inherit; font-weight:800; font-size:18px; background:var(--accent); color:var(--on-accent); }
   .choices { display:grid; gap:8px; }
   .choice { text-align:left; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:14px; padding:12px 14px; font:inherit; display:flex; flex-direction:column; gap:3px; min-height:44px; }
   .choice b { font-size:15px; } .choice span { font-size:13px; color:var(--muted); font-weight:400; }
@@ -213,11 +225,15 @@
 
   <section id="bill">
     <div class="row"><h2 style="margin:0">Bill</h2><button class="ghost" id="goReturns">Return / exchange</button></div>
-    <video id="video" playsinline muted hidden></video>
-    <button class="primary" id="camBtn" style="margin-top:12px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg>Open camera to scan</button>
-    <label for="code">Or type / scan with a scanner, then Enter</label>
-    <label class="ghost" style="display:block;text-align:center;margin-top:10px;padding:12px;border-radius:14px;cursor:pointer">Or take a photo of the barcode<input id="photoIn" type="file" accept="image/*" capture="environment" hidden></label>
-    <input id="code" inputmode="numeric" autocomplete="off" placeholder="Barcode number">
+    <div id="billAdd">
+      <button class="primary cta" id="camBtn" style="margin-top:12px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-4px;margin-right:8px" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg><span id="camBtnTxt">Scan items with the camera</span></button>
+      <label for="nameQ">Or find an item by name</label>
+      <input id="nameQ" type="search" placeholder="Type a name, colour or size" autocomplete="off">
+      <div id="nameResults"></div>
+      <label for="code">Or type the barcode number, then Enter</label>
+      <input id="code" inputmode="numeric" autocomplete="off" placeholder="Barcode number">
+      <label class="ghost" style="display:block;text-align:center;margin-top:10px;padding:12px;border-radius:14px;cursor:pointer">Or take a photo of the barcode<input id="photoIn" type="file" accept="image/*" capture="environment" hidden></label>
+    </div>
     <div id="scanMsg"></div>
     <div id="cart"></div>
     <div id="checkout" hidden>
@@ -239,6 +255,14 @@
       <div id="billMsg"></div>
       <button class="primary cta" id="saveBill">Save bill</button>
     </div>
+  </section>
+
+  <section id="scan" class="scanner" hidden>
+    <video id="video" playsinline muted></video>
+    <div class="scanFrame" id="scanFrame" aria-hidden="true"></div>
+    <div class="scanTop"><button type="button" id="scanClose" class="scanBtn">‹ Close</button><button type="button" id="scanMute" class="scanBtn" aria-label="Beep on or off">Beep on</button></div>
+    <div class="scanToast" id="scanToast" role="status" aria-live="polite"></div>
+    <div class="scanBottom"><div class="scanCount" id="scanCount">0 items, ₹0</div><button type="button" id="scanDone" class="scanDone">Done</button></div>
   </section>
 
   <section id="stock" hidden>
@@ -540,6 +564,7 @@
 <script src="vendor/qrcode.js"></script>
 <script src="nav.js"></script>
 <script src="listparse.js"></script>
+<script src="cart.js"></script>
 <script src="twofactor.js"></script>
 <script src="auth.js"></script>
 </body>

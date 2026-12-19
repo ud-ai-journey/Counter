@@ -106,7 +106,7 @@ test('on Cloudflare each shop is its own database: another shop name starts empt
   assert.equal((await other.get('/api/auth/me')).data.needs_setup, true);            // brand new database
   assert.equal((await sameOwner().get('/api/items')).status, 401);                    // the first shop's cookie means nothing here
   assert.equal((await other.post('/api/auth/setup', { shop_name: 'Other Shop', name: 'Other', username: 'other', password: 'correct horse' })).status, 201);
-  assert.equal((await other.get('/api/items')).data.length, 0);
+  assert.equal((await other.get('/api/items')).data.items.length, 0);
   assert.equal((await other.get('/api/bills')).data.length, 0);
   await worker.stop();
   worker = await startWorker();                                                       // back to the first shop: its data is untouched
