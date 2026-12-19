@@ -370,10 +370,16 @@ function scrubRow(table, r) {
   return { ...r };
 }
 // One slice of a table, in row order: the rows after `after`, at most `limit`. `next` is where to carry on (null when done).
-export function dumpPart(db, table, after = 0, limit = 2000) {
+export function dumpPart(db, table, after = 0, limit = 1000, maxChars = 80000) {
   const rows = db.prepare(`select rowid as _rowid_, * from ${table} where rowid > ? order by rowid limit ?`).all(Number(after) || 0, limit + 1);
-  const more = rows.length > limit, page = rows.slice(0, limit);
-  return { table, rows: page.map(({ _rowid_, ...r }) => scrubRow(table, r)), next: more ? page[page.length - 1]._rowid_ : null };
+  const page = []; let chars = 0;
+  for (const r of rows.slice(0, limit)) {
+    const row = scrubRow(table, (({ _rowid_, ...x }) => x)(r));
+    chars += JSON.stringify(row).length + 1;
+    if (page.length && chars > maxChars) break; // a slice stays under about 80 KB, so no single request is big
+    page.push({ _rowid_: r._rowid_, row });
+  }
+  return { table, rows: page.map((p) => p.row), next: page.length < rows.length ? page[page.length - 1]._rowid_ : null };
 }
 
 // A plain copy of every table, for the admin's backup download. Only for shops small enough to build in one piece: a big shop is fetched in slices (dumpPart).

@@ -377,7 +377,7 @@ export function createApp(db, options = {}) {
     ['GET', /^\/api\/backup-part$/, 'admin', (c) => {
       const table = c.url.searchParams.get('table') ?? '';
       if (!dumpTableNames(db).includes(table)) throw new Bad('Unknown table');
-      return dumpPart(db, table, c.url.searchParams.get('after'), 2000);
+      return dumpPart(db, table, c.url.searchParams.get('after'));
     }],
     ['GET', /^\/api\/users$/, 'admin', () => auth.listUsers(db)],
     ['POST', /^\/api\/users$/, 'admin', async (c) => [201, await auth.createUser(db, await c.body(), c.user, now())]],

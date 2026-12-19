@@ -74,11 +74,12 @@ function staffSales(db, from, to) {
 }
 
 // Items to look at: out of stock (variants) or counted below zero. (Written so the items_stock index answers it without reading whole rows.)
-const STOCK_ATTENTION = `from items i join products p on p.id = i.product_id where i.active = 1 and i.qty <= 0 and (i.qty < 0 or i.kind = 'variant')`;
+const ATTENTION_WHERE = `i.active = 1 and i.qty <= 0 and (i.qty < 0 or i.kind = 'variant')`;
 function stockAttention(db, limit) {
-  const items = db.prepare(`select p.name, i.size, i.colour, i.qty, i.kind ${STOCK_ATTENTION} order by i.qty, p.name limit ?`).all(limit)
+  // The few to show are picked from the index first (most negative first, then oldest), and only those few are joined to their names.
+  const items = db.prepare(`select p.name, i.size, i.colour, i.qty from (select id, product_id, size, colour, qty from items i where ${ATTENTION_WHERE} order by i.qty, i.id limit ?) i join products p on p.id = i.product_id order by i.qty, i.id`).all(limit)
     .map((r) => ({ name: r.name, descr: [r.size, r.colour].filter(Boolean).join(' · '), qty: r.qty }));
-  const count = db.prepare(`select count(*) as n ${STOCK_ATTENTION}`).get().n;
+  const count = db.prepare(`select count(*) as n from items i where ${ATTENTION_WHERE}`).get().n;
   return { count, items };
 }
 function stockTotals(db) {
