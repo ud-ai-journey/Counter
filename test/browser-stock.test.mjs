@@ -2,13 +2,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skip, boot, openApp } from './helpers/browser.mjs';
+import { createApi } from '../app.mjs';
 
 const type = (page, id, value) => page.eval(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 const cards = (page) => page.eval(`[...document.querySelectorAll('#list [data-prod] strong')].filter((e) => e.closest('.card') && !e.closest('.sizes')).map((e) => e.textContent)`);
 
 test('stock is one card per product, 40 at a time; sizes open on a tap; search, filters and label ticks work across pages', { skip }, async () => {
   const s = await boot();
-  for (let p = 0; p < 95; p++) await s.call('POST', '/api/products', { name: `Kurti ${String(p).padStart(2, '0')}`, category: p % 2 ? 'Kurti' : 'Dress', variants: ['S', 'M', 'L'].map((z) => ({ size: z, colour: p % 3 ? 'Blue' : 'Red', price: 500 + p, qty: p === 7 ? 0 : 3 })) });
+  const api = createApi(s.db); // straight into the shop's database: 95 web calls would only slow the test down
+  for (let p = 0; p < 95; p++) api.createProduct({ name: `Kurti ${String(p).padStart(2, '0')}`, category: p % 2 ? 'Kurti' : 'Dress', variants: ['S', 'M', 'L'].map((z) => ({ size: z, colour: p % 3 ? 'Blue' : 'Red', price: 500 + p, qty: p === 7 ? 0 : 3 })) });
   const page = await openApp(s, s.ownerCookie);
   await page.eval(`show('stock')`);
   await page.waitFor(`document.querySelectorAll('#list [data-prod]').length === 40`, 'the first 40 cards');
