@@ -19,10 +19,10 @@ const isAdmin = () => window.me?.role === 'admin'; // only hides things; the ser
 const msg = (el, text, ok) => { el.innerHTML = text ? `<div class="msg ${ok ? 'ok' : ''}">${text}</div>` : ''; };
 
 // ---- screens, and the history behind them (see nav.js)
-const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'done'];
-const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories'];
-const NAV_OF = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // screens reached from another tab keep that tab lit
-const PARENT = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop' }; // where Back goes when there is no earlier screen (a reload)
+const TABS = ['home', 'bill', 'scan', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax', 'done'];
+const ADMIN_ONLY = ['home', 'buy', 'add', 'reports', 'users', 'activity', 'categories', 'tax'];
+const NAV_OF = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // screens reached from another tab keep that tab lit
+const PARENT = { scan: 'bill', add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' }; // where Back goes when there is no earlier screen (a reload)
 let settings = {};
 const rootScreen = () => (isAdmin() ? 'home' : 'bill'); // the first screen: Back from here leaves the app
 let doneSpec = null;
@@ -58,6 +58,7 @@ function render(tab) {
   if (tab === 'users') loadUsers();
   if (tab === 'activity') loadActivity();
   if (tab === 'categories') loadCategoryAdmin();
+  if (tab === 'tax') loadTax();
   if (tab === 'done') drawDone();
   window.scrollTo(0, 0);
 }
@@ -482,7 +483,7 @@ async function startAdd() {
   if (addFresh) {
     addFresh = false;
     for (const id of ['pName', 'pHsn', 'pStyle', 'pSizes', 'pColours', 'samePrice', 'pCatNew']) $(id).value = '';
-    $('pGst').value = '5'; $('pCat').value = ''; $('newCatBox').hidden = true; $('pNoStock').checked = addNoStock; msg($('addMsg'), '');
+    $('pGst').value = '5'; $('pCat').value = ''; $('pGstMode').hidden = true; $('newCatBox').hidden = true; $('pNoStock').checked = addNoStock; msg($('addMsg'), '');
     styleEdited = false; hsnEdited = false; addRows = []; addRemoved = new Set();
     addKind = addTarget?.kind ?? 'variant';
     $('addTop').hidden = !!addTarget;
@@ -490,6 +491,7 @@ async function startAdd() {
     $('save').textContent = addTarget ? 'Save the new sizes' : 'Save and make barcodes';
   }
   await loadCategories();
+  if (!addTarget) api('api/tax').then((t) => { $('pGstMode').hidden = !t.default_rule_id && !t.categories.some((c) => c.gst_rule_id); if (!$('pGstMode').hidden) $('pGstMode').value = 'rule'; }).catch(() => {});
   drawKind(); drawSizeChips(); rebuildGrid();
   if (!addTarget && !$('pStyle').value) suggestStyle();
 }
@@ -574,7 +576,7 @@ $('save').onclick = async () => {
   try {
     const made = addTarget
       ? await api(`api/products/${addTarget.product_id}/items`, { method: 'POST', body: { kind: addTarget.kind, no_stock: $('pNoStock').checked, variants } })
-      : await api('api/products', { method: 'POST', body: { name: $('pName').value, category_id: /^\d+$/.test($('pCat').value) ? $('pCat').value : undefined, hsn: $('pHsn').value, gst_rate: $('pGst').value,
+      : await api('api/products', { method: 'POST', body: { name: $('pName').value, category_id: /^\d+$/.test($('pCat').value) ? $('pCat').value : undefined, hsn: $('pHsn').value, ...($('pGstMode').hidden || $('pGstMode').value === 'fixed' ? { gst_rate: $('pGst').value } : { gst_mode: 'rule' }),
         style_code: styleEdited && $('pStyle').value.trim() ? $('pStyle').value : undefined, kind: addKind, no_stock: $('pNoStock').checked, variants } });
     const labelLink = inApp('labels.html?items=' + made.map((m) => `${m.id}:${Math.max(m.qty, 1)}`).join(','));
     addFresh = true; addTarget = null; addNoStock = false;
@@ -643,7 +645,7 @@ $('dues').onclick = async (e) => {
 };
 
 // ================= SHOP SETTINGS =================
-const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', service_gst_rate: 'sSvcRate', service_hsn: 'sSvcHsn', return_days: 'sReturnDays', tagline: 'sTagline' };
+const shopFields = { shop_name: 'sName', gstin: 'sGstin', state: 'sState', address: 'sAddr', phone: 'sPhone', invoice_prefix: 'sPrefix', return_days: 'sReturnDays', tagline: 'sTagline' };
 // Look and feel: the choice previews at once, and is only kept when Save is pressed.
 let look = { theme: 'silk', brand_color: '' };
 function drawLook() {
@@ -1595,4 +1597,53 @@ $('dlBackup').onclick = async () => {
     $('bkMsg').textContent = `Saved ${a.download}. Keep it somewhere safe.`;
   } catch (e) { $('bkMsg').textContent = e.message; }
   finally { $('dlBackup').disabled = false; }
+};
+
+
+// ================= TAX AND PRICES (More) =================
+const money0 = (paise) => (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+let taxData = null;
+async function loadTax() {
+  taxData = await api('api/tax');
+  const t = taxData, def = t.rules.find((r) => r.id === t.default_rule_id);
+  const ruleBox = (r) => `<div class="card" data-rule="${r.id}"><div class="row"><strong>${esc(r.name)}</strong>${r.id === t.default_rule_id ? '<span class="tag lime">Used by the shop</span>' : ''}</div>
+    ${r.slabs.map((s, i) => `<div class="grid2" style="margin-top:6px"><div><label>${s.up_to_paise === null ? 'Above that' : 'Up to (₹, with GST)'}</label><input data-up="${i}" inputmode="decimal" value="${s.up_to_paise === null ? '' : money0(s.up_to_paise)}" ${s.up_to_paise === null ? 'disabled placeholder="no limit"' : ''}></div>
+      <div><label>GST %</label><input data-rate="${i}" inputmode="decimal" value="${s.rate}"></div></div>`).join('')}
+    <div class="row" style="margin-top:10px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" data-saverule="${r.id}">Save steps</button>
+      ${r.id === t.default_rule_id ? '<button class="ghost" data-nodefault="1">Stop using for the whole shop</button>' : `<button class="ghost" data-usedefault="${r.id}">Use for the whole shop</button>`}</div></div>`;
+  $('taxGoods').innerHTML = `<p class="muted" style="margin-top:0">${def ? `Products set to "By the price steps" are taxed by their selling price using <strong>${esc(def.name)}</strong>, so a small size and a large size of the same product can have different GST.` : 'Now: every product keeps the one GST rate it has. You can instead let the price decide (for clothes, a lower rate up to a price limit per piece, and a higher one above it).'}</p>
+    ${t.rules.map(ruleBox).join('')}
+    ${t.rules.length ? '' : `<button class="primary cta" id="taxTemplate" style="margin-top:0">Add clothes steps: 5% up to ₹2,500 a piece, 18% above</button>
+      <p class="muted">From the GST notification 9/2025 (Central Tax Rate) of 17 September 2025. Ask your accountant to confirm, and change the numbers if they say so. Adding it does not change any product: products you already have keep their rate until you choose otherwise.</p>`}
+    ${t.rules.length ? `<label for="taxCatPick">Different steps for one category</label><div class="row" style="gap:8px"><select id="taxCatPick">${t.categories.map((c) => `<option value="${c.id}">${esc(c.name)}${c.gst_rule_id ? ' · has its own' : ''}</option>`).join('')}</select>
+      <select id="taxCatRule"><option value="">Use the shop's</option>${t.rules.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div><button class="ghost" id="taxCatSave" style="margin-top:8px">Save for this category</button>` : ''}`;
+  $('taxWork').innerHTML = t.services.map((v) => `<div class="card"><strong>${esc(v.label)}</strong><div class="grid2"><div><label>GST %</label><input data-svc="${v.kind}" data-f="gst_rate" inputmode="decimal" value="${v.gst_rate}"></div>
+    <div><label>SAC code</label><input data-svc="${v.kind}" data-f="sac" inputmode="numeric" value="${esc(v.sac)}"></div></div></div>`).join('');
+  $('bulkCat').innerHTML = t.categories.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+}
+$('openTax').onclick = () => show('tax');
+$('taxGoods').onclick = async (e) => {
+  const d = e.target.dataset;
+  try {
+    if (e.target.id === 'taxTemplate') { const r = await api('api/tax/rules', { method: 'POST', body: { name: taxData.template.name, slabs: taxData.template.slabs } }); await api('api/tax/default', { method: 'PUT', body: { rule_id: r.id } }); msg($('taxMsg'), 'Added, and used for the whole shop. Products you add from now on follow it; existing products are unchanged.', true); }
+    else if (d.saverule) {
+      const box = e.target.closest('[data-rule]'), r = taxData.rules.find((x) => x.id === Number(d.saverule));
+      const slabs = r.slabs.map((s, i) => ({ up_to: s.up_to_paise === null ? null : box.querySelector(`[data-up="${i}"]`).value, rate: box.querySelector(`[data-rate="${i}"]`).value }));
+      await api(`api/tax/rules/${r.id}`, { method: 'PUT', body: { name: r.name, slabs } }); msg($('taxMsg'), 'Saved. New bills use these steps.', true);
+    } else if (d.usedefault) { await api('api/tax/default', { method: 'PUT', body: { rule_id: Number(d.usedefault) } }); msg($('taxMsg'), 'Saved.', true); }
+    else if (d.nodefault) { await api('api/tax/default', { method: 'PUT', body: { rule_id: null } }); msg($('taxMsg'), 'Saved. Products that follow the steps use their own rate again.', true); }
+    else if (e.target.id === 'taxCatSave') { await api(`api/tax/category/${$('taxCatPick').value}`, { method: 'PUT', body: { rule_id: $('taxCatRule').value || null } }); msg($('taxMsg'), 'Saved.', true); }
+    else return;
+    loadTax();
+  } catch (err) { msg($('taxMsg'), esc(err.message)); }
+};
+$('taxWorkSave').onclick = async () => {
+  const body = {};
+  document.querySelectorAll('#taxWork [data-svc]').forEach((i) => { (body[i.dataset.svc] ??= {})[i.dataset.f] = i.value; });
+  try { await api('api/tax/services', { method: 'PUT', body }); msg($('taxMsg'), 'Saved. New orders use these.', true); } catch (e) { msg($('taxMsg'), esc(e.message)); }
+};
+$('bulkGo').onclick = async () => {
+  const pct = $('bulkPct').value, name = $('bulkCat').selectedOptions[0]?.textContent;
+  if (!pct || !confirm(`Change every price in ${name} by ${pct}%? Bills already made keep their prices.`)) return;
+  try { const r = await api(`api/categories/${$('bulkCat').value}/raise-prices`, { method: 'POST', body: { percent: pct } }); msg($('taxMsg'), `Changed ${r.changed} prices.`, true); $('bulkPct').value = ''; } catch (e) { msg($('taxMsg'), esc(e.message)); }
 };

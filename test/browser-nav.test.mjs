@@ -10,7 +10,7 @@ test('every screen that is not a bottom tab has a Back button, and Back (the but
   const s = await boot();
   const page = await openApp(s, s.ownerCookie);
   assert.equal(await visible(page), 'home');
-  const SUB = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop' };
+  const SUB = { add: 'stock', orderNew: 'orders', returns: 'bill', reports: 'shop', users: 'shop', activity: 'shop', categories: 'shop', tax: 'shop' };
   for (const [screen, from] of Object.entries(SUB)) {
     await page.eval(`show(${JSON.stringify(from)})`);
     await page.eval(`show(${JSON.stringify(screen)})`);
@@ -117,7 +117,7 @@ test('no link to the app\'s own pages opens a new window', () => {
 test('every screen fits a 320px phone with no sideways scrolling', { skip }, async () => {
   const s = await boot();
   const page = await openApp(s, s.ownerCookie, { width: 320, height: 640 });
-  const screens = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity'];
+  const screens = ['home', 'bill', 'stock', 'add', 'buy', 'orders', 'orderNew', 'returns', 'reports', 'dues', 'shop', 'users', 'activity', 'categories', 'tax'];
   const bad = [];
   for (const sc of screens) {
     await page.eval(`show('${sc}')`);

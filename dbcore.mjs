@@ -52,6 +52,12 @@ export const SCHEMA = `
       created_at text not null default (datetime('now'))
     );
 
+    -- GST rules for goods: price steps ("up to Rs 2,500: 5%, above: 18%"). Turned on by the admin; see taxes.mjs.
+    create table if not exists gst_rules (id integer primary key, name text not null unique collate nocase);
+    create table if not exists gst_slabs (id integer primary key, rule_id integer not null references gst_rules(id) on delete cascade, up_to_paise integer, rate real not null);
+    -- GST and SAC code for each kind of work (stitching, embroidery, alteration, other).
+    create table if not exists service_rates (kind text primary key, gst_rate real not null, sac text not null default '');
+
     create table if not exists customers (
       id integer primary key,
       mobile text not null unique,
@@ -302,6 +308,10 @@ export function migrate(db) {
     create unique index if not exists items_sku on items (sku) where sku is not null;
     create index if not exists products_category on products (category_id);
     create index if not exists products_name on products (name collate nocase, id);`);
+  addColumn('products', 'gst_mode', "text not null default 'fixed'");     // 'fixed': the product's own rate (all existing products). 'rule': the price steps decide.
+  // Each kind of work starts at the one rate and SAC code the shop already used for all work, so no order or invoice changes.
+  const st = Object.fromEntries(db.prepare("select key, value from settings where key in ('service_gst_rate', 'service_hsn')").all().map((r) => [r.key, r.value]));
+  for (const k of ['stitching', 'embroidery', 'alteration', 'other']) db.prepare('insert or ignore into service_rates (kind, gst_rate, sac) values (?,?,?)').run(k, Number(st.service_gst_rate ?? 5), st.service_hsn ?? '9988');
   backfillCatalog(db);
   migrateSearch(db, addColumn);
 }

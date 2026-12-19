@@ -1,5 +1,6 @@
 const randomUUID = () => crypto.randomUUID();
 import { tx } from './dbcore.mjs';
+import { goodsRate } from './taxes.mjs';
 import { toPaise, splitInclusive, splitTax, allocate, financialYear, stamp } from './money.mjs';
 
 export class Bad extends Error {}
@@ -32,6 +33,9 @@ export function saveSettings(db, body) {
       if (body[k] === undefined) continue;
       db.prepare('insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
         .run(k, k === 'invoice_prefix' ? prefix : String(body[k]).trim());
+    }
+    if (body.service_gst_rate !== undefined || body.service_hsn !== undefined) { // the old single box: sets every kind of work
+      db.prepare('update service_rates set gst_rate = ?, sac = ?').run(Number(body.service_gst_rate ?? getSettings(db).service_gst_rate), String(body.service_hsn ?? getSettings(db).service_hsn).trim());
     }
     return getSettings(db);
   });
@@ -88,7 +92,7 @@ export function createBill(db, body, now = new Date()) {
     }
     const lines = [];
     for (const [itemId, qty] of wanted) {
-      const item = db.prepare(`select i.*, p.name, p.hsn, p.gst_rate from items i join products p on p.id = i.product_id where i.id = ?`).get(itemId);
+      const item = db.prepare(`select i.*, p.name, p.hsn, p.gst_rate, p.gst_mode, p.category_id from items i join products p on p.id = i.product_id where i.id = ?`).get(itemId);
       if (!item || !item.active) throw new Bad('An item on this bill no longer exists');
       const label = [item.name, item.size, item.colour].filter(Boolean).join(' ');
       if (item.kind === 'piece') {
@@ -99,7 +103,7 @@ export function createBill(db, body, now = new Date()) {
         warnings.push(`${label}: stock showed ${item.qty}, sold ${qty}. Please recount.`);
       }
       lines.push({ item, itemId: item.id, qty, label, gross: item.price_paise * qty, name: item.name,
-        descr: [item.size, item.colour].filter(Boolean).join(' · '), hsn: item.hsn, rate: item.gst_rate, unit: item.price_paise });
+        descr: [item.size, item.colour].filter(Boolean).join(' · '), hsn: item.hsn, rate: goodsRate(db, item), unit: item.price_paise }); // the rate is worked out now and kept on the bill line, so a later change to the rules never touches an old invoice
     }
     for (const sv of services) {
       const qty = Number(sv.qty ?? 1);

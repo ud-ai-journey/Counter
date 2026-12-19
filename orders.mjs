@@ -1,5 +1,6 @@
 import { tx } from './dbcore.mjs';
 import { toPaise, todayIST, stamp } from './money.mjs';
+import { serviceRate } from './taxes.mjs';
 import { Bad, createBill, getBill, getSettings, upsertCustomer } from './billing.mjs';
 
 const FLOW = ['received', 'cutting', 'stitching', 'ready']; // delivered is reached only by delivering (which bills)
@@ -52,7 +53,7 @@ export function createOrder(db, body, now = new Date(), actor) {
   const asked = Array.isArray(body.lines) ? body.lines : [];
   if (!asked.length) throw new Bad('Add at least one garment');
   const payments = validatePayments(body.payments);
-  const defaultRate = Number(getSettings(db).service_gst_rate);
+  
 
   return tx(db, () => {
     const customerId = upsertCustomer(db, body.customer);
@@ -66,7 +67,7 @@ export function createOrder(db, body, now = new Date(), actor) {
       const price = toPaise(l.price);
       if (!Number.isInteger(price) || price <= 0) throw new Bad(`Enter the price for ${garment}`);
       // The page never sends a GST rate for work; a hand-made request from a biller cannot pick a lower one than the shop's rate.
-      const rate = restricted(actor) || l.gst_rate === undefined || l.gst_rate === '' ? defaultRate : Number(l.gst_rate);
+      const rate = restricted(actor) || l.gst_rate === undefined || l.gst_rate === '' ? serviceRate(db, kind).gst_rate : Number(l.gst_rate);
       if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new Bad('GST % must be between 0 and 100');
       return { kind, garment, descr: String(l.descr ?? '').trim().slice(0, 200), qty, price, rate, measurements: cleanMeasurements(l.measurements) };
     });
@@ -178,7 +179,7 @@ export function deliverOrder(db, id, body, now = new Date()) {
     const bill = createBill(db, {
       client_key: `order-${id}`, order_id: id, customer: c, discount: body.discount ?? 0, interstate: body.interstate, payments: body.payments,
       service_lines: lines.map((l) => ({
-        name: `${l.garment} ${l.kind}`, descr: [l.descr, o.order_no].filter(Boolean).join(' · '), hsn: settings.service_hsn,
+        name: `${l.garment} ${l.kind}`, descr: [l.descr, o.order_no].filter(Boolean).join(' · '), hsn: serviceRate(db, l.kind).sac || settings.service_hsn,
         qty: l.qty, price: l.price_paise / 100, gst_rate: l.gst_rate })),
     }, now);
     db.prepare("update orders set status = 'delivered', bill_id = ? where id = ?").run(bill.id, id);

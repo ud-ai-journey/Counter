@@ -8,6 +8,7 @@ import * as reports from './reports.mjs';
 import * as logo from './logo.mjs';
 import * as catalog from './catalog.mjs';
 import * as stock from './stock.mjs';
+import * as taxes from './taxes.mjs';
 import { PREVIEW_PAGES, NOINDEX, previewTags } from './preview.mjs';
 import * as auth from './auth.mjs';
 
@@ -19,7 +20,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const { Bad } = billing;
 
 const itemSelect = `select i.id, i.kind, i.size, i.colour, i.price_paise, i.price_paise / 100.0 as price, i.qty, i.barcode, i.sku, i.last_cost_paise, i.active,
-  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate
+  p.id as product_id, p.name, p.category, p.category_id, p.style_code, p.hsn, p.gst_rate, p.gst_mode
   from items i join products p on p.id = i.product_id`;
 
 export const LABEL_MAX = 1000;
@@ -86,15 +87,17 @@ export function createApi(db) {
       const kind = body.kind === 'piece' ? 'piece' : 'variant';
       const variants = Array.isArray(body.variants) ? body.variants : [];
       if (!variants.length) throw new Bad('Add at least one size or colour');
-      const gst = num(body.gst_rate ?? 5, 'GST rate');
+      const gst = num(body.gst_rate ?? (taxes.ruleFor(db, body.category_id ? Number(body.category_id) : null)?.slabs[0]?.rate ?? 5), 'GST rate');
       return tx(db, () => {
         const cat = catalog.resolveCategory(db, body);
         const hsn = String(body.hsn ?? '').trim() || cat?.hsn || '';
         let style = catalog.cleanStyleCode(body.style_code);
         if (style && db.prepare('select 1 from products where style_code = ?').get(style)) throw new Bad(`The style code ${style} is already used`);
         if (!style) style = catalog.suggestStyleCode(db, cat?.prefix || 'ITM');
-        const pid = Number(db.prepare('insert into products (name, category, category_id, hsn, gst_rate, style_code) values (?,?,?,?,?,?)')
-          .run(name, cat?.name ?? '', cat?.id ?? null, hsn, gst, style).lastInsertRowid);
+        // With no fixed rate typed, and price steps set up for this category (or the shop), the steps decide; otherwise the product keeps one fixed rate, as before.
+        const useRule = body.gst_mode === 'rule' || (body.gst_mode === undefined && body.gst_rate === undefined && !!taxes.ruleFor(db, cat?.id));
+        const pid = Number(db.prepare('insert into products (name, category, category_id, hsn, gst_rate, style_code, gst_mode) values (?,?,?,?,?,?,?)')
+          .run(name, cat?.name ?? '', cat?.id ?? null, hsn, gst, style, useRule ? 'rule' : 'fixed').lastInsertRowid);
         return this.makeItems(pid, style, kind, variants, body.no_stock === true).map((id) => db.prepare(`${itemSelect} where i.id = ?`).get(id));
       });
     },
@@ -112,7 +115,9 @@ export function createApi(db) {
       const p = db.prepare('select * from products where id = ?').get(id);
       if (!p) throw new Bad('Product not found');
       return tx(db, () => {
-        let { name, category, category_id, hsn, style_code } = p;
+        let { name, category, category_id, hsn, style_code, gst_rate, gst_mode } = p;
+        if (body.gst_mode !== undefined) { if (!['fixed', 'rule'].includes(body.gst_mode)) throw new Bad('GST can be fixed or by price steps'); gst_mode = body.gst_mode; }
+        if (body.gst_rate !== undefined) gst_rate = num(body.gst_rate, 'GST rate');
         if (body.name !== undefined) { name = String(body.name).trim(); if (!name) throw new Bad('Product name is required'); }
         if (body.category_id !== undefined || body.category !== undefined) { const c = catalog.resolveCategory(db, body); category = c?.name ?? ''; category_id = c?.id ?? null; }
         if (body.hsn !== undefined) hsn = String(body.hsn).trim();
@@ -120,9 +125,9 @@ export function createApi(db) {
           style_code = catalog.cleanStyleCode(body.style_code) || p.style_code;
           if (style_code !== p.style_code && db.prepare('select 1 from products where style_code = ? and id != ?').get(style_code, id)) throw new Bad(`The style code ${style_code} is already used`);
         }
-        db.prepare('update products set name = ?, category = ?, category_id = ?, hsn = ?, style_code = ? where id = ?').run(name, category, category_id, hsn, style_code, id);
+        db.prepare('update products set name = ?, category = ?, category_id = ?, hsn = ?, style_code = ?, gst_rate = ?, gst_mode = ? where id = ?').run(name, category, category_id, hsn, style_code, gst_rate, gst_mode, id);
         catalog.refreshSearch(db, 'product_id = ?', id);
-        return db.prepare('select id, name, category, category_id, hsn, gst_rate, style_code from products where id = ?').get(id);
+        return db.prepare('select id, name, category, category_id, hsn, gst_rate, gst_mode, style_code from products where id = ?').get(id);
       });
     },
 
@@ -338,6 +343,14 @@ export function createApp(db, options = {}) {
 
     // ---- admin only
     ['POST', /^\/api\/products$/, 'admin', async (c) => [201, api.createProduct(await c.body())], (c, r) => `Added product "${r[0]?.name}" (${r.length} item${r.length === 1 ? '' : 's'})`],
+    ['GET', /^\/api\/tax$/, 'admin', () => taxes.getTax(db)],
+    ['POST', /^\/api\/tax\/rules$/, 'admin', async (c) => [201, taxes.saveRule(db, null, await c.body())], (c, r) => `Added price rule "${r.name}"`],
+    ['PUT', /^\/api\/tax\/rules\/(\d+)$/, 'admin', async (c) => taxes.saveRule(db, id(c.m), await c.body()), (c, r) => `Price rule "${r.name}" changed: ${r.slabs.map((s) => `${s.up_to_paise === null ? 'above' : 'up to ' + s.up_to_paise / 100}: ${s.rate}%`).join(', ')}`],
+    ['PUT', /^\/api\/tax\/default$/, 'admin', async (c) => { taxes.setDefaultRule(db, (await c.body()).rule_id ?? null); return taxes.getTax(db); }, (c) => `Shop-wide goods GST rule set: ${c.bodyText}`],
+    ['PUT', /^\/api\/tax\/category\/(\d+)$/, 'admin', async (c) => { taxes.setCategoryRule(db, id(c.m), (await c.body()).rule_id ?? null); return taxes.getTax(db); }, (c) => `Category #${id(c.m)} GST rule set: ${c.bodyText}`],
+    ['PUT', /^\/api\/tax\/services$/, 'admin', async (c) => taxes.saveServiceRates(db, await c.body()), () => 'GST and SAC code for work changed'],
+    ['POST', /^\/api\/products\/(\d+)\/prices$/, 'admin', async (c) => taxes.setProductPrices(db, id(c.m), await c.body()), (c) => `All sizes of product #${id(c.m)} priced: ${c.bodyText}`],
+    ['POST', /^\/api\/categories\/(\d+)\/raise-prices$/, 'admin', async (c) => taxes.raiseCategoryPrices(db, id(c.m), (await c.body()).percent), (c) => `Prices in category #${id(c.m)} changed: ${c.bodyText}`],
     ['GET', /^\/api\/style-code$/, 'admin', (c) => { const cat = catalog.resolveCategory(db, { category_id: c.url.searchParams.get('category_id') || undefined }); return { style_code: catalog.suggestStyleCode(db, cat?.prefix || 'ITM') }; }],
     ['PUT', /^\/api\/products\/(\d+)$/, 'admin', async (c) => api.updateProduct(id(c.m), await c.body()), (c) => `Product #${id(c.m)} changed: ${c.bodyText}`],
     ['POST', /^\/api\/products\/(\d+)\/items$/, 'admin', async (c) => [201, api.addItems(id(c.m), await c.body())], (c, r) => `Added ${r.length} size${r.length === 1 ? '' : 's'} to "${r[0]?.name}"`],

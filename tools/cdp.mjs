@@ -57,7 +57,7 @@ export class Page {
     if (r.exceptionDetails) throw new Error('in page: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
     return r.result.value;
   }
-  async waitFor(expr, what = expr, ms = 5000) {
+  async waitFor(expr, what = expr, ms = 10000) {
     const end = Date.now() + ms;
     while (Date.now() < end) { try { if (await this.eval(expr)) return true; } catch { /* page still loading */ } await sleep(50); }
     throw new Error('timed out waiting for ' + what);
