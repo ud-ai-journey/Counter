@@ -50,3 +50,24 @@ test('on Stock the scan fills the search; on other screens (Home) a scan does no
   assert.match(await page.eval(`document.getElementById('stResult').innerText`), /takes this for typing/);
   await page.close();
 });
+
+test('Bill asks for a scan on a computer or after a scanner was used; the camera is then the second choice, and a scan works with the camera screen open', { skip }, async () => {
+  const s = await boot();
+  const page = await openApp(s, s.ownerCookie);
+  await page.eval(`localStorage.removeItem('tillo_scanner'); show('bill')`);
+  // the rule: a mouse or trackpad means a computer
+  const computer = await page.eval(`matchMedia('(hover: hover) and (pointer: fine)').matches`);
+  await page.eval(`drawScanMode()`);
+  assert.equal(await page.eval(`!document.getElementById('scanReady').hidden`), computer);
+  assert.equal(await page.eval(`document.getElementById('camBtn').classList.contains('primary')`), !computer);
+  // one scan, and from then on this device is a scanner device
+  await page.keys(s.item.barcode, { gap: 4, end: 'Enter' });
+  await page.waitFor(`cart.length === 1`, 'the scan');
+  assert.equal(await page.eval(`document.getElementById('scanReady').hidden`), false);
+  assert.equal(await page.eval(`document.getElementById('camBtn').classList.contains('ghost')`), true);
+  // the camera screen is open and the scanner is used anyway
+  await page.eval(`show('scan')`);
+  await page.keys(s.item.barcode, { gap: 4, end: 'Enter' });
+  await page.waitFor(`cart[0].qty === 2`, 'a scan while the camera screen is open');
+  await page.close();
+});

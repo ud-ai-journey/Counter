@@ -266,6 +266,16 @@ async function startCamera() {
 }
 function stopCamera() { controls?.stop(); controls = null; }
 $('camBtn').onclick = () => show('scan');
+// A computer (mouse or trackpad) usually has a barcode scanner plugged in, so Bill asks for a scan and the camera steps back.
+// A phone keeps the camera first, until a scanner has been used on it once.
+function drawScanMode() {
+  const scanner = matchMedia('(hover: hover) and (pointer: fine)').matches || localStorage.getItem('tillo_scanner') === '1';
+  $('scanReady').hidden = !scanner;
+  const b = $('camBtn');
+  b.classList.toggle('primary', !scanner); b.classList.toggle('cta', !scanner); b.classList.toggle('ghost', scanner);
+  b.style.width = scanner ? '100%' : '';
+}
+drawScanMode();
 $('scanDone').onclick = $('scanClose').onclick = () => goBack();
 
 // Customer lookup as the mobile number is typed
@@ -2160,7 +2170,7 @@ async function onScanned(code) {
     }
   } catch (e) { flash(/barcode/i.test(e.message) ? `No item has this barcode: ${code}` : e.message, 'warn'); }
 }
-TilloScanner.listen((code) => onScanned(code), { isActive: () => ['bill', 'stock', 'returns', 'buy'].includes(nav.current()) });
+TilloScanner.listen((code) => { localStorage.setItem('tillo_scanner', '1'); drawScanMode(); onScanned(code); }, { isActive: () => ['bill', 'scan', 'stock', 'returns', 'buy'].includes(nav.current()) });
 // ---- the scanner test page
 let stEvents = [], stTimer;
 document.addEventListener('keydown', (e) => {
