@@ -1824,7 +1824,7 @@ $('imFile').onchange = async (e) => {
   imSay(''); $('imStart').hidden = true; $('imWork').hidden = false;
   $('imWork').innerHTML = `<div class="card"><strong id="imProg">Opening the file…</strong><div class="bar" style="width:30%;margin-top:8px"></div></div>`;
   const cats = (await api('api/categories')).filter((c) => c.active).map((c) => c.name);
-  imState = { file, cats, buffer: await file.arrayBuffer() };
+  imState = { file, cats, buffer: await file.arrayBuffer(), map: null };
   startWorker();
   imWorker.postMessage({ type: 'read', name: file.name, buffer: imState.buffer, categories: cats }, [imState.buffer]);
 };
@@ -1835,9 +1835,56 @@ function startWorker() {
     const d = m.data;
     if (d.type === 'progress') { if ($('imProg')) $('imProg').textContent = d.text; }
     else if (d.type === 'error') { imSay(esc(d.message)); $('imStart').hidden = false; $('imWork').hidden = true; loadImport(); }
+    else if (d.type === 'columns') { imState.cols = d; drawColumns(); }
+    else if (d.type === 'row') drawRowEditor(d);
     else if (d.type === 'checked') onChecked(d);
     else if (d.type === 'rechecked') { imState.valid = d.valid; drawPreview(); }
     else if (d.type === 'report') downloadBytes(d.bytes, 'tillo-rows-to-fix.xlsx', XLSX_TYPE);
+  };
+}
+// "This is what we understood from your file": each thing Tillo needs, and the column it will be read from. Every one can be changed.
+const IM_FIELDS = [['name', 'Product name', true], ['price', 'Selling price (with GST)'], ['qty', 'Quantity in stock'], ['size', 'Size'], ['colour', 'Colour'], ['category', 'Category'], ['barcode', 'Barcode'],
+  ['price_excl', 'Price before GST', false, true], ['cost', 'Cost price', false, true], ['gst', 'GST %', false, true], ['hsn', 'HSN', false, true], ['style', 'Style code', false, true], ['sku', 'SKU', false, true], ['type', 'Stock type (Many / One piece)', false, true]];
+function drawColumns() {
+  const d = imState.cols, map = (imState.map ??= { ...d.map });
+  const pick = ([k, label, must]) => {
+    const col = d.columns.find((c) => c.i === map[k]);
+    return `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><label for="imc_${k}" style="margin:0 0 4px">${label}${must ? ' (needed)' : ''}</label>
+      <select id="imc_${k}" data-imcol="${k}"><option value="">Not in my file</option>${d.columns.map((c) => `<option value="${c.i}" ${map[k] === c.i ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <div class="muted" style="margin-top:4px;overflow-wrap:anywhere">${col ? 'For example: ' + esc(col.samples.join(', ') || '(empty)') : ''}</div></div>`;
+  };
+  const found = IM_FIELDS.filter(([k]) => map[k] !== undefined).length;
+  const main = IM_FIELDS.filter((f) => !f[3]), more = IM_FIELDS.filter((f) => f[3]);
+  const open = more.some(([k]) => map[k] !== undefined);
+  $('imWork').innerHTML = `<div class="card soft"><strong>Check the columns</strong><div class="muted">We matched ${found} column${found === 1 ? '' : 's'} from ${esc(imState.file.name)}. Change any that are wrong.</div></div>
+    <div class="card">${main.map(pick).join('')}<details ${open ? 'open' : ''} style="margin-top:8px"><summary>More columns (cost, GST, codes)</summary>${more.map(pick).join('')}</details></div>
+    <div id="imColMsg"></div><button class="primary cta" id="imColGo">Looks right, continue</button>
+    <button class="ghost" id="imColCancel" style="width:100%;margin-top:10px">Cancel</button>`;
+  $('imWork').querySelectorAll('[data-imcol]').forEach((el) => { el.onchange = () => {
+    const k = el.dataset.imcol;
+    if (el.value === '') delete map[k]; else { for (const o of Object.keys(map)) if (map[o] === Number(el.value)) delete map[o]; map[k] = Number(el.value); } // one column feeds one thing
+    const wasOpen = $('imWork').querySelector('details').open; drawColumns(); $('imWork').querySelector('details').open = wasOpen;
+  }; });
+  $('imColCancel').onclick = () => { imWorker?.terminate(); imResume = null; loadImport(); };
+  $('imColGo').onclick = () => {
+    if (map.name === undefined) return msg($('imColMsg'), 'Choose the column that has the product name.');
+    if (map.price === undefined && map.price_excl === undefined) return msg($('imColMsg'), 'Choose the column that has the price.');
+    $('imWork').innerHTML = '<div class="card"><strong id="imProg">Checking your rows…</strong></div>';
+    imWorker.postMessage({ type: 'map', map, categories: imState.cats, parse_ms: d.parse_ms });
+  };
+}
+// Fix one row without going back to Excel.
+function drawRowEditor({ n, cells }) {
+  const shown = TilloImport.KEYS.map((k, i) => ({ k, i })).filter(({ k }) => ['name', 'price', 'qty', 'size', 'colour', 'category'].includes(k) || imState.map?.[k] !== undefined);
+  const box = $('imEdit'); if (!box) return;
+  box.innerHTML = `<div class="card" style="border-color:var(--brand)"><strong>Row ${fmtN(n)}</strong>${shown.map(({ k, i }) => `<label>${esc(TilloImport.HEADERS[i])}</label><input data-ime="${i}" value="${esc(cells[i] ?? '')}">`).join('')}
+    <button class="primary" id="imEditSave">Save this row</button><button class="ghost" id="imEditCancel" style="width:100%;margin-top:8px">Cancel</button></div>`;
+  box.scrollIntoView({ block: 'start' });
+  $('imEditCancel').onclick = () => { box.innerHTML = ''; };
+  $('imEditSave').onclick = () => {
+    const next = [...cells]; box.querySelectorAll('[data-ime]').forEach((el) => { next[el.dataset.ime] = el.value; });
+    $('imWork').innerHTML = '<div class="card"><strong id="imProg">Checking again…</strong></div>';
+    imWorker.postMessage({ type: 'edit', n, cells: next });
   };
 }
 // Which of these barcodes, SKUs and style codes are already in the shop? Asked 5,000 at a time.
@@ -1865,7 +1912,7 @@ async function onChecked(d) {
     else drawPreview();
   } catch (err) { imSay(esc(err.message)); drawPreview(); }
 }
-const probLine = (p) => `<div class="row" style="align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><span class="${p.level === 'error' ? 'low' : 'muted'}" style="flex:none;min-width:76px">Row ${fmtN(p.row)}</span><span style="text-align:left;flex:1;min-width:0;overflow-wrap:anywhere"><strong>${esc(p.col)}:</strong> ${esc(p.why)}</span></div>`;
+const probLine = (p) => `<div class="row" style="align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><span class="${p.level === 'error' ? 'low' : 'muted'}" style="flex:none;min-width:76px">Row ${fmtN(p.row)}</span><span style="text-align:left;flex:1;min-width:0;overflow-wrap:anywhere"><strong>${esc(p.col)}:</strong> ${esc(p.why)}</span>${p.row > 1 ? `<button type="button" class="ghost" data-imfix="${p.row}" style="flex:none;margin-left:8px">Edit</button>` : ''}</div>`;
 function drawPreview(more = 0) {
   const d = imState.check, r = d.result, valid = imState.valid;
   const errors = r.problems.filter((p) => p.level === 'error'), warns = r.problems.filter((p) => p.level === 'warn');
@@ -1886,11 +1933,15 @@ function drawPreview(more = 0) {
     ${errors.length ? `<h2 style="font-size:19px;margin-top:16px;color:var(--bad)">${fmtN(errors.length)} problems to fix</h2><div class="card">${errors.slice(0, 20 + more).map(probLine).join('')}${errors.length > 20 + more ? `<button class="ghost" id="imMoreErr" style="margin-top:8px">Show more</button>` : ''}</div>
       <button class="ghost" id="imReport" style="width:100%">Download the error report (Excel)</button>` : '<div class="msg ok">No problems found.</div>'}
     ${warns.length ? `<details style="margin-top:10px"><summary>${fmtN(warns.length)} things to look at (they do not stop the import)</summary><div class="card">${warns.slice(0, 50).map(probLine).join('')}</div></details>` : ''}
-    <details style="margin-top:10px"><summary>The first 20 rows as they will be imported</summary><div style="overflow-x:auto"><table class="t"><tr><th>Name</th><th>Size</th><th>Colour</th><th>Price</th><th>Qty</th></tr>
-      ${valid.slice(0, 20).map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.size)}</td><td>${esc(x.colour)}</td><td>${x.price_paise == null ? esc(rp(x.price_excl_paise)) + ' + GST' : esc(rp(x.price_paise))}</td><td>${x.qty}</td></tr>`).join('')}</table></div></details>
+    <div id="imEdit"></div>
+    <button class="ghost" id="imColBack" style="width:100%;margin-top:10px">Change the column matching</button>
+    <details style="margin-top:10px"><summary>The first 20 rows as they will be imported</summary><div style="overflow-x:auto"><table class="t"><tr><th>Name</th><th>Size</th><th>Colour</th><th>Price</th><th>Qty</th><th></th></tr>
+      ${valid.slice(0, 20).map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.size)}</td><td>${esc(x.colour)}</td><td>${x.price_paise == null ? esc(rp(x.price_excl_paise)) + ' + GST' : esc(rp(x.price_paise))}</td><td>${x.qty}</td><td><button type="button" class="ghost" data-imfix="${x.n}">Edit</button></td></tr>`).join('')}</table></div></details>
     ${valid.length ? `<button class="primary cta" id="imGo">${imResume ? 'Resume the import' : 'Import the valid rows now'} (${fmtN(valid.length)})</button>` : ''}
     <button class="ghost" id="imCancel" style="width:100%;margin-top:10px">${errors.length ? 'Cancel and fix the file first' : 'Cancel'}</button>`;
   $('imMoreErr') && ($('imMoreErr').onclick = () => drawPreview(more + 200));
+  $('imWork').querySelectorAll('[data-imfix]').forEach((b) => { b.onclick = () => imWorker.postMessage({ type: 'row', n: Number(b.dataset.imfix) }); });
+  $('imColBack').onclick = drawColumns;
   $('imReport') && ($('imReport').onclick = () => imWorker.postMessage({ type: 'report' }));
   $('imCancel').onclick = () => { imWorker?.terminate(); imResume = null; loadImport(); };
   $('imMakeCats') && ($('imMakeCats').onclick = async () => {
@@ -1977,7 +2028,9 @@ async function loadLabelsScreen() {
   $('lbCat').innerHTML = '<option value="">Every category</option>' + cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   $('lbBatch').innerHTML = batches.filter((b) => b.items).map((b) => `<option value="${b.id}">${esc(b.file_name)} · ${esc(b.created_at.slice(0, 10))} (${fmtN(b.items)})</option>`).join('') || '<option value="">No imports yet</option>';
   $('lbPart').value = lbCfg.part_size; drawReceiptForm();
-  drawLabelForms(); drawLbSummary();
+  // the usual job, already chosen: what was ticked (or else everything still without a label), one label for each piece
+  $('lbSource').value = picked.size ? 'picked' : 'unprinted'; $('lbQty').value = 'stock'; $('lbFixedBox').hidden = true; $('lbMore').open = false; $('lbParts').innerHTML = ''; lbRun = null;
+  drawLabelForms(); $('lbSource').onchange();
 }
 const lbMsg = (t, ok) => msg($('lbMsg'), t, ok);
 function drawLabelForms() {
@@ -2030,11 +2083,15 @@ $('lbSave').onclick = async () => {
   try { lbCfg = await api('api/print/config', { method: 'PUT', body: lbCfg }); lbMsg('Saved.', true); drawLabelForms(); } catch (e) { lbMsg(esc(e.message)); }
 };
 $('openLabels').onclick = () => show('labels');
+$('stkUpload').onclick = () => show('import');
 $('lbSource').onchange = () => { const s = $('lbSource').value; $('lbBatchBox').hidden = s !== 'batch'; $('lbRangeBox').hidden = s !== 'range'; drawLbSummary(); };
-$('lbQty').onchange = () => { $('lbFixedBox').hidden = $('lbQty').value !== 'fixed'; };
+$('lbQty').onchange = () => { $('lbFixedBox').hidden = $('lbQty').value !== 'fixed'; drawLbSummary(); };
 const lbRunTemplate = () => { const t = lbCfg.templates[Number($('lbTemplate').value)]; return { t, p: lbCfg.profiles[t.profile] }; };
 function drawLbSummary() {
-  $('lbSummary').textContent = $('lbSource').value === 'picked' ? (picked.size ? `${picked.size} size${picked.size === 1 ? '' : 's'} ticked on the Stock screen.` : 'Nothing is ticked yet. Tick "Print label" on sizes in the Stock screen, or choose another source.') : '';
+  const src = $('lbSource').value, each = { one: 'One label for each size.', stock: 'One label for each piece in stock.', fixed: 'The same number for each size.' }[$('lbQty').value];
+  const n = [...picked.values()].reduce((a, c) => a + c, 0);
+  $('lbSummary').textContent = src === 'picked' ? (picked.size ? `${fmtN(n)} label${n === 1 ? '' : 's'} for the ${picked.size} size${picked.size === 1 ? '' : 's'} you chose.` : 'Nothing is ticked yet. Tick "Print label" on a size on the Stock screen.')
+    : src === 'unprinted' ? `Everything that has no label yet. ${each}` : src === 'batch' ? `One Excel upload. ${each}` : `A range of barcodes. ${each}`;
 }
 
 // ---- getting the labels of one part ready, and printing them
@@ -2052,7 +2109,7 @@ $('lbPrepare').onclick = () => {
   if (s === 'batch' && !$('lbBatch').value) return lbMsg('Choose an import.');
   lbMsg(''); const { t, p } = lbRunTemplate();
   lbRun = { s, query: lbQuery(), after: 0, ids: s === 'picked' ? [...picked.keys()].sort((a, b) => a - b) : null, idPos: 0, parts: [], ended: false, template: t, profile: p, partSize: Number($('lbPart').value) || lbCfg.part_size };
-  $('lbParts').innerHTML = ''; nextPart();
+  $('lbParts').innerHTML = ''; nextPart().then(() => printPart(lbRun.parts[0])); // one tap: the first (usually the only) part goes straight to the printer
 };
 async function nextPart() {
   if (!lbRun || lbRun.ended) return;
@@ -2079,11 +2136,15 @@ async function nextPart() {
 function drawParts() {
   const done = lbRun.parts.filter((p) => p.printed).reduce((a, p) => a + p.labels, 0);
   $('lbParts').innerHTML = `<h2 style="font-size:19px;margin-top:18px">Parts</h2><p class="muted" style="margin-top:0">${fmtN(done)} labels marked as printed in this run.</p>` + (lbRun.parts.length ? lbRun.parts.map((p) => `<div class="card"><div class="row"><div><strong>Part ${p.no}</strong><div class="muted">${fmtN(p.labels)} labels · ${p.rows.length} sizes · ${p.printed ? '<span class="good">printed ✓</span>' : 'not printed yet'}</div></div>
-    <span class="chipset"><button class="ghost" data-lbprint="${p.no}">${p.printed ? 'Reprint' : 'Print'}</button><button class="ghost" data-lbprn="${p.no}">File</button></span></div></div>`).join('') : '<p class="muted">Nothing matches.</p>')
+    <span class="chipset">${p.sent && !p.printed ? `<button class="primary" data-lbok="${p.no}" style="margin:0">Printed OK</button>` : ''}<button class="ghost" data-lbprint="${p.no}">${p.printed ? 'Reprint' : 'Print'}</button><button class="ghost" data-lbprn="${p.no}">File</button></span></div></div>`).join('') : '<p class="muted">Nothing matches.</p>')
     + (lbRun.ended ? (lbRun.parts.length ? '<p class="muted">That is everything.</p>' : '') : '<button class="primary" id="lbNextPart">Get the next part ready</button>');
   $('lbNextPart') && ($('lbNextPart').onclick = nextPart);
 }
-$('lbParts').onclick = (e) => { const d = e.target.dataset; if (d.lbprint) printPart(lbRun.parts[d.lbprint - 1]); if (d.lbprn) downloadTspl(lbRun.parts[d.lbprn - 1]); };
+async function markPrinted(part) {
+  try { await api('api/labels/printed', { method: 'POST', body: { ids: part.rows.map((r) => r.row.id) } }); part.printed = true; } catch (e) { lbMsg(esc(e.message)); }
+  drawParts();
+}
+$('lbParts').onclick = (e) => { const d = e.target.dataset; if (d.lbok) markPrinted(lbRun.parts[d.lbok - 1]); if (d.lbprint) printPart(lbRun.parts[d.lbprint - 1]); if (d.lbprn) downloadTspl(lbRun.parts[d.lbprn - 1]); };
 
 function labelCanvases(part, profile, template) {
   const out = [], cache = new Map();
@@ -2105,9 +2166,7 @@ async function printPart(part) {
   const images = labelCanvases(part, p, t);
   await printSheet(images, p);
   lbMsg('');
-  if (confirm(`Did all ${fmtN(part.labels)} labels of part ${part.no} print correctly?\n\nOK marks them as printed, so you can later print "only items with no label yet".`)) {
-    try { await api('api/labels/printed', { method: 'POST', body: { ids: part.rows.map((r) => r.row.id) } }); part.printed = true; } catch (e) { lbMsg(esc(e.message)); }
-  }
+  part.sent = true; // nothing is marked until the owner says they came out (the print box may have been closed)
   drawParts();
 }
 function downloadTspl(part) {

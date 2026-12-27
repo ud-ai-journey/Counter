@@ -36,7 +36,10 @@ test('print center: parts of the chosen size, one at a time; printed labels are 
   await page.waitFor(`document.querySelector('[data-lbprint="1"]')`, 'part 1');
   // 37 sizes, 2 each: parts of about 20 labels
   assert.match(await page.eval(`document.getElementById('lbParts').innerText`), /Part 1[\s\S]*20 labels|Part 1[\s\S]*2\d labels/);
-  await page.eval(`document.querySelector('[data-lbprint="1"]').click()`);
+  // one tap printed it; nothing is marked until the owner says it came out
+  await page.waitFor(`document.querySelector('[data-lbok="1"]')`, 'sent to the printer');
+  assert.equal(s.db.prepare('select count(*) as n from items where labels_printed_at is not null').get().n, 0);
+  await page.eval(`document.querySelector('[data-lbok="1"]').click()`);
   await page.waitFor(`/printed ✓/.test(document.getElementById('lbParts').innerText)`, 'part 1 printed');
   assert.equal(await page.eval(`window.__prints`), 1);
   const marked = s.db.prepare('select count(*) as n from items where labels_printed_at is not null').get().n; assert.ok(marked >= 9 && marked < 37, `only part 1 is marked (${marked})`);
@@ -53,6 +56,6 @@ test('the Stock screen print button goes to the print center with the ticks carr
   await page.waitFor(`document.getElementById('printSel')`, 'stock');
   await page.eval(`drawPickBar(); document.getElementById('printSel').click()`);
   await page.waitFor(`nav.current() === 'labels'`, 'the print center');
-  await page.waitFor(`/1 size ticked/.test(document.getElementById('lbSummary').textContent)`, 'the ticks to show');
+  await page.waitFor(`/3 labels for the 1 size you chose/.test(document.getElementById('lbSummary').textContent)`, 'the ticks to show');
   await page.close();
 });

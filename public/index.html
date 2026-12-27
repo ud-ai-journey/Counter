@@ -282,6 +282,7 @@
 
   <section id="stock" hidden>
     <div class="row"><h2 style="margin:0">Stock</h2><button class="ghost" id="newProduct" data-admin>+ New product</button></div>
+    <button class="ghost" id="stkUpload" type="button" data-admin style="width:100%;margin-top:10px">Upload stock from Excel</button>
     <div class="muted" id="stkSummary" style="margin-top:6px">&nbsp;</div>
     <input id="q" style="margin-top:10px" type="search" placeholder="Search name, colour, size, barcode or SKU" autocomplete="off">
     <div class="grid2" style="margin-top:8px">
@@ -498,7 +499,7 @@
     </div>
     <div class="card" id="secCard"></div>
     <div data-admin>
-    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button><button class="ghost" id="openTax">Tax and prices</button><button class="ghost" id="openImport">Import from Excel</button><button class="ghost" id="openLabels">Print labels</button><button class="ghost" id="openScanTest">Scanner test</button></div>
+    <div class="grid2" style="margin-bottom:12px"><button class="ghost" id="openUsers">People</button><button class="ghost" id="openActivity">Activity</button><button class="ghost" id="openCategories">Categories</button><button class="ghost" id="openTax">Tax and prices</button><button class="ghost" id="openImport">Upload Excel</button><button class="ghost" id="openLabels">Print labels</button><button class="ghost" id="openScanTest">Scanner test</button></div>
     <button class="primary" id="openReports" style="margin-top:0">Reports and GST summary</button>
     <h2 style="margin-top:24px">Shop details</h2>
     <p class="muted">These appear on every invoice.</p>
@@ -593,21 +594,22 @@
 
   <section id="import" hidden>
     <div class="backbar"><button class="backbtn" data-back type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button></div>
-    <h2>Import from Excel</h2>
+    <h2>Upload stock from Excel</h2>
     <div id="imMsg"></div>
     <div id="imStart">
-      <p class="muted" style="margin-top:0">Bring in your whole stock from a spreadsheet: one row for each size and colour. Tillo checks the file first and shows every problem before anything is saved.</p>
-      <button class="ghost" id="imTemplate" type="button" style="width:100%">Download the template (Excel)</button>
-      <a class="ghost" href="tillo-stock-template.csv" download>Download the template (CSV)</a>
-      <label class="ghost" style="display:block;text-align:center;padding:14px;border-radius:14px;cursor:pointer;margin-top:12px;font-weight:700">Choose your Excel or CSV file<input id="imFile" type="file" accept=".xlsx,.csv,text/csv" hidden></label>
+      <p class="muted" style="margin-top:0">Choose the Excel or CSV file you already have, with one row for each size and colour. You check the columns and see every problem before anything is saved.</p>
+      <label class="primary cta" style="display:block;text-align:center;padding:16px;border-radius:14px;cursor:pointer;margin-top:8px;font-weight:700">Upload my Excel file<input id="imFile" type="file" accept=".xlsx,.csv,text/csv" hidden></label>
+      <details style="margin-top:12px"><summary>I don't have a file yet</summary>
+        <button class="ghost" id="imTemplate" type="button" style="width:100%;margin-top:8px">Download a blank Excel sheet to fill</button>
+        <a class="ghost" href="tillo-stock-template.csv" download>Download it as CSV</a></details>
       <div id="imPaused"></div>
       <h2 style="font-size:19px;margin-top:22px">Change prices and stock in Excel</h2>
       <p class="muted" style="margin-top:0">Download your stock as a sheet, change prices or counts, and bring it back. You see every change before it is saved, and nothing new is created.</p>
       <button class="ghost" id="imExport" type="button" style="width:100%">Export stock to Excel</button>
       <label class="ghost" style="display:block;text-align:center;padding:12px;border-radius:14px;cursor:pointer;margin-top:10px;font-weight:700">Update prices and stock from Excel<input id="imUpdateFile" type="file" accept=".xlsx,.csv,text/csv" hidden></label>
-      <h2 style="font-size:19px;margin-top:22px">Your Cloudflare plan</h2>
+      <details style="margin-top:22px"><summary>Big uploads: your Cloudflare plan</summary>
       <p class="muted" style="margin-top:0">The Free plan allows 100,000 database writes a day, so a big import is spread over days. On the Paid plan there is no daily limit for this.</p>
-      <select id="imPlan" aria-label="My Cloudflare plan"><option value="free">Free</option><option value="paid">Paid (Workers Paid)</option></select>
+      <select id="imPlan" aria-label="My Cloudflare plan"><option value="free">Free</option><option value="paid">Paid (Workers Paid)</option></select></details>
       <h2 style="font-size:19px;margin-top:22px">Earlier imports</h2>
       <div id="imHistory"></div>
     </div>
@@ -619,18 +621,21 @@
     <h2>Print labels</h2>
     <div id="lbMsg"></div>
     <div class="card">
-      <label for="lbSource" style="margin-top:0">What to print</label>
+      <div id="lbSummary" style="font-size:18px;font-weight:700;margin-bottom:10px"></div>
+      <button class="primary cta" id="lbPrepare" style="margin-top:0">Print labels</button>
+      <details id="lbMore" style="margin-top:12px"><summary>Change what to print</summary>
+      <label for="lbSource">What to print</label>
       <select id="lbSource"><option value="picked">The sizes I ticked on the Stock screen</option><option value="unprinted">Everything that has no label printed yet</option><option value="batch">One Excel import</option><option value="range">A range of barcode numbers</option></select>
       <div id="lbBatchBox" hidden><label for="lbBatch">Which import</label><select id="lbBatch"></select></div>
       <div id="lbRangeBox" class="grid2" hidden><div><label for="lbFrom">From barcode</label><input id="lbFrom" inputmode="numeric"></div><div><label for="lbTo">To barcode</label><input id="lbTo" inputmode="numeric"></div></div>
       <div id="lbCatBox"><label for="lbCat">Only this category (optional)</label><select id="lbCat"><option value="">Every category</option></select></div>
       <div class="grid2"><div><label for="lbQty">How many of each</label><select id="lbQty"><option value="one">One each</option><option value="stock">As many as in stock</option><option value="fixed">A fixed number</option></select></div><div id="lbFixedBox" hidden><label for="lbFixed">Number</label><input id="lbFixed" inputmode="numeric" value="1"></div></div>
       <label for="lbTemplate">Label design</label><select id="lbTemplate"></select>
-      <div class="muted" id="lbSummary" style="margin-top:6px"></div>
-      <button class="primary cta" id="lbPrepare">Get the first part ready</button>
+      </details>
     </div>
     <div id="lbParts"></div>
-    <details id="lbDesign" style="margin-top:14px"><summary>Printer and label design</summary>
+    <details id="lbPrinter" style="margin-top:14px"><summary>Printer settings (set up once)</summary>
+    <details id="lbDesign" style="margin-top:10px"><summary>Printer and label design</summary>
       <div class="card"><div class="row"><strong>The printer and the label roll</strong></div>
         <label for="lbProfile">Printer profile</label><select id="lbProfile"></select>
         <div id="lbProfileForm"></div>
@@ -663,6 +668,7 @@
         <tr><td>Thermal transfer (ribbon) or direct thermal</td><td>darkness and speed</td></tr><tr><td>Windows version, USB or LAN, the printer's driver name</td><td>which way of printing works</td></tr>
         <tr><td>Receipt paper (80 mm roll, 72 mm print), cash drawer, auto-cut</td><td>receipt layout</td></tr><tr><td>Scanner mode (USB, 2.4 GHz, Bluetooth) and whether it sends Enter</td><td>scanner listener</td></tr>
         <tr><td>Do your items already have barcodes (EAN-13?)</td><td>import and printing</td></tr></table></div></div>
+    </details>
     </details>
   </section>
 

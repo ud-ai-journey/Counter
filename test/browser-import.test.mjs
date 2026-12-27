@@ -21,7 +21,7 @@ test('the preview names the row, the column and the reason; importing the good r
   const page = await openApp(s, s.ownerCookie);
   await page.eval(`show('import')`);
   await page.waitFor(`document.getElementById('imPlan').value`, 'the import screen');
-  await page.setFiles('#imFile', [makeFile('stock.xlsx', rows)]);
+  await page.setFiles('#imFile', [makeFile('stock.xlsx', rows)]); await page.waitFor(`document.getElementById('imColGo')`, 'the column matching'); await page.eval(`document.getElementById('imColGo').click()`);
   await page.waitFor(`document.getElementById('imGo')`, 'the preview');
   const text = await page.eval(`document.getElementById('imWork').innerText`);
   assert.match(text, /2 of 5 rows can be imported/); assert.match(text, /3 problems to fix/);
@@ -56,7 +56,7 @@ test('an import that is stopped part-way can be resumed with the same file and e
   const page = await openApp(s, s.ownerCookie);
   await page.eval(`show('import')`); await page.waitFor(`document.getElementById('imPlan').value`, 'screen');
   await page.eval(`window.__n = 0; const real = api; api = async function (path, o) { if (/\\/chunk$/.test(path) && ++window.__n === 2) { imRun.stop = true; } return real.apply(this, arguments); };`);
-  await page.setFiles('#imFile', [file]); await page.waitFor(`document.getElementById('imGo')`, 'preview');
+  await page.setFiles('#imFile', [file]); await page.waitFor(`document.getElementById('imColGo')`, 'the column matching'); await page.eval(`document.getElementById('imColGo').click()`); await page.waitFor(`document.getElementById('imGo')`, 'preview');
   assert.match(await page.eval(`document.getElementById('imWork').innerText`), /700 of 700 rows/);
   await page.eval(`document.getElementById('imGo').click()`);
   await page.waitFor(`/Stopped/.test(document.getElementById('imWork').innerText)`, 'a stop');
@@ -66,7 +66,7 @@ test('an import that is stopped part-way can be resumed with the same file and e
   await page.waitFor(`document.querySelector('[data-resume]')`, 'a resume offer');
   assert.match(await page.eval(`document.getElementById('imPaused').innerText`), new RegExp(`paused at ${done} of 700`));
   await page.eval(`document.querySelector('[data-resume]').click()`);
-  await page.setFiles('#imFile', [file]); await page.waitFor(`document.getElementById('imGo')`, 'the preview again');
+  await page.setFiles('#imFile', [file]); await page.waitFor(`document.getElementById('imColGo')`, 'the column matching'); await page.eval(`document.getElementById('imColGo').click()`); await page.waitFor(`document.getElementById('imGo')`, 'the preview again');
   assert.match(await page.eval(`document.getElementById('imGo').textContent`), /Resume the import/);
   await page.eval(`document.getElementById('imGo').click()`);
   await page.waitFor(`/The import is finished/.test(document.getElementById('imWork').innerText)`, 'the rest');

@@ -173,5 +173,37 @@
     const map = Object.fromEntries(KEYS.map((k, i) => [k, i]));
     return normalizeRow(cells, map, row.n, ctx);
   }
-  g.TilloImport = { HEADERS, KEYS, LIMITS, mapHeader, normalizeRow, checkAll, chunkRows, recheck, parseMoney, suggestCategory, key, norm };
+  // ---------- any sheet, not only the template ----------
+  // Other names shops use for the same things. Only used to GUESS a match, which the owner sees and can change.
+  const GUESSES = {
+    name: ['item', 'itemname', 'product', 'particulars', 'description', 'productdescription', 'itemdescription', 'article'],
+    price: ['mrp', 'rate', 'sellingprice', 'saleprice', 'salesprice', 'sp', 'amount', 'mrpinr', 'price₹', 'retailprice'],
+    cost: ['purchaseprice', 'purchaserate', 'buyingprice', 'cp'],
+    qty: ['pcs', 'pieces', 'nos', 'closingstock', 'balance', 'availableqty', 'instock', 'opqty'],
+    barcode: ['code', 'ean', 'upc', 'itemcode'], style: ['styleno', 'designno', 'design', 'stylenumber'], category: ['group', 'type', 'itemgroup', 'department'],
+    size: ['sz'], colour: ['shade'], hsn: ['hsnsac', 'hsnno'], gst: ['tax', 'gstrate', 'taxrate'], sku: ['skucode', 'skuno'],
+  };
+  const plain = (s) => key(s).replace(/%$/, '');
+  function matchHeadings(cells) {
+    const map = {}, used = new Set();
+    const take = (k, i) => { if (map[k] === undefined && !used.has(i)) { map[k] = i; used.add(i); } };
+    cells.forEach((c, i) => { const k = ALIASES[key(c)] ?? ALIASES[plain(c)]; if (k) take(k, i); });   // exact names first
+    for (const [k, names] of Object.entries(GUESSES)) cells.forEach((c, i) => { if (names.includes(plain(c))) take(k, i); });
+    return map;
+  }
+  // The headings are not always the first row (a title may sit above): the row, among the first ten, where most cells are known headings.
+  function guessColumns(table) {
+    let row = 0, map = matchHeadings(table[0] ?? []), best = Object.keys(map).length;
+    for (let i = 1; i < Math.min(table.length, 10); i++) { const m = matchHeadings(table[i] ?? []), n = Object.keys(m).length; if (n > best && n >= 2) { row = i; map = m; best = n; } }
+    return { header_row: row, map };
+  }
+  // The sheet rewritten in Tillo's own columns, using the owner's matching. Rows keep their numbers, so "Row 7" is row 7 of their file.
+  function remap(table, headerRow, map) {
+    const out = [HEADERS.slice()];
+    for (let i = 0; i < headerRow; i++) out.push([]);
+    for (let i = headerRow + 1; i < table.length; i++) { const c = table[i] ?? []; out.push(KEYS.map((k) => (map[k] === undefined ? '' : String(c[map[k]] ?? '')))); }
+    return out;
+  }
+
+  g.TilloImport = { matchHeadings, guessColumns, remap, HEADERS, KEYS, LIMITS, mapHeader, normalizeRow, checkAll, chunkRows, recheck, parseMoney, suggestCategory, key, norm };
 })(typeof window !== 'undefined' ? window : typeof self !== 'undefined' ? self : globalThis);
