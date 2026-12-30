@@ -409,6 +409,7 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/orders\/(\d+)\/cancel$/, 'admin', async (c) => orders.cancelOrder(db, id(c.m), await c.body()), (c) => `Cancelled order #${id(c.m)}: ${c.bodyText}`],
     ['GET', /^\/api\/dashboard$/, 'admin', () => reports.getDashboard(db, new Date(now()))],
     ['GET', /^\/api\/reports$/, 'admin', (c) => reports.getReport(db, reports.parseRange(c.url.searchParams.get('from'), c.url.searchParams.get('to')))],
+    ['GET', /^\/api\/reports\/day-sales$/, 'admin', (c) => reports.daySales(db, reports.parseRange(c.url.searchParams.get('from'), c.url.searchParams.get('to')))],
     ['GET', /^\/api\/reports\/(sales-register|purchase-register|gst-summary|profit)\.csv$/, 'admin', (c) => {
       const range = reports.parseRange(c.url.searchParams.get('from'), c.url.searchParams.get('to'));
       const body = c.m[1] === 'sales-register' ? reports.salesRegisterCsv(db, range) : c.m[1] === 'purchase-register' ? reports.purchaseRegisterCsv(db, range) : c.m[1] === 'profit' ? reports.profitCsv(db, range) : reports.gstSummaryCsv(db, range);

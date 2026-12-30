@@ -336,3 +336,80 @@ export function profitCsv(db, range, now = new Date()) {
   ];
   return toCsv(rows);
 }
+
+// ---------- Day sales: what was sold, item by item, as an Excel workbook ----------
+// Built from saved bills, so any past day can be asked for. Cancelled bills are listed (their numbers must be accounted for) but carry no quantity
+// or money; a return is a minus row on the day the credit note was made. The browser turns these sheets into the .xlsx file.
+export function daySales(db, { from, to }) {
+  const num100 = (p) => p / 100; // a real number in the cell, so Excel can add it up
+  const when = (col) => `date(${col}, '+330 minutes') as d, strftime('%H:%M', ${col}, '+330 minutes') as t`;
+  const inRange = (col) => `${day(col)} between ? and ?`;
+  const itemCols = `i.barcode, i.sku, i.size, i.colour, i.qty as left_now, i.kind, p.style_code, p.category, p.low_at`;
+  const joins = 'left join items i on i.id = l.item_id left join products p on p.id = i.product_id';
+  const sold = db.prepare(`select ${when('b.created_at')}, b.invoice_no as bill_no, b.status, coalesce(u.name, '') as who, coalesce(c.name, '') as customer, coalesce(c.mobile, '') as mobile,
+      l.item_id, l.name, l.descr, l.gst_rate, l.qty, l.unit_paise, l.gross_paise as amount, l.cgst_paise + l.sgst_paise + l.igst_paise as gst, ${itemCols}
+    from bill_lines l join bills b on b.id = l.bill_id left join users u on u.id = b.created_by left join customers c on c.id = b.customer_id ${joins}
+    where ${inRange('b.created_at')} order by b.id, l.id`).all(from, to);
+  const back = db.prepare(`select ${when('cn.created_at')}, cn.cn_no as bill_no, b.invoice_no as against, coalesce(u.name, '') as who, coalesce(c.name, '') as customer, coalesce(c.mobile, '') as mobile,
+      l.item_id, l.name, l.descr, l.gst_rate, l.qty, l.amount_paise as amount, l.cgst_paise + l.sgst_paise + l.igst_paise as gst, ${itemCols}
+    from credit_note_lines l join credit_notes cn on cn.id = l.credit_note_id join bills b on b.id = cn.bill_id left join users u on u.id = cn.created_by
+    left join customers c on c.id = cn.customer_id ${joins} where ${inRange('cn.created_at')} order by cn.id, l.id`).all(from, to);
+
+  const lines = [];
+  for (const r of sold) {
+    const gone = r.status === 'cancelled';
+    lines.push({ ...r, type: gone ? 'Cancelled bill' : 'Sale', q: gone ? 0 : r.qty, disc: gone ? 0 : r.unit_paise * r.qty - r.amount, amt: gone ? 0 : r.amount, tax: gone ? 0 : r.gst });
+  }
+  for (const r of back) lines.push({ ...r, type: `Return (of ${r.against})`, unit_paise: Math.round(r.amount / r.qty), q: -r.qty, disc: 0, amt: -r.amount, tax: -r.gst });
+  lines.sort((a, b) => (a.d + a.t).localeCompare(b.d + b.t));
+
+  const items = [['Date', 'Time', 'Bill no', 'Type', 'Billed by', 'Barcode', 'SKU', 'Style code', 'Item', 'Category', 'Size', 'Colour', 'Qty', 'Price', 'Discount', 'Amount', 'GST %', 'GST amount', 'Customer', 'Mobile']];
+  for (const l of lines) {
+    items.push([l.d, l.t, l.bill_no, l.type, l.who, l.barcode ?? '', l.sku ?? '', l.style_code ?? '', l.name, l.item_id ? l.category ?? '' : 'Stitching and other work',
+      l.item_id ? l.size ?? '' : l.descr, l.colour ?? '', l.q, num100(l.unit_paise), num100(l.disc), num100(l.amt), l.gst_rate, num100(l.tax), l.customer, l.mobile]);
+  }
+
+  const bills = [['Date', 'Time', 'Bill no', 'Billed by', 'Status', 'Total', 'Cash', 'UPI', 'Card', 'Credit used', 'Still to pay', 'Customer', 'Mobile']];
+  const billRows = db.prepare(`select ${when('b.created_at')}, b.invoice_no, b.status, b.total_paise, coalesce(u.name, '') as who, coalesce(c.name, '') as customer, coalesce(c.mobile, '') as mobile,
+      (select coalesce(sum(amount_paise), 0) from payments where bill_id = b.id and method = 'cash') as cash,
+      (select coalesce(sum(amount_paise), 0) from payments where bill_id = b.id and method = 'upi') as upi,
+      (select coalesce(sum(amount_paise), 0) from payments where bill_id = b.id and method = 'card') as card,
+      (select coalesce(sum(amount_paise), 0) from bill_credits where bill_id = b.id) as credit
+    from bills b left join users u on u.id = b.created_by left join customers c on c.id = b.customer_id where ${inRange('b.created_at')} order by b.id`).all(from, to);
+  for (const b of billRows) {
+    const gone = b.status === 'cancelled', v = (p) => num100(gone ? 0 : p);
+    bills.push([b.d, b.t, b.invoice_no, b.who, gone ? 'Cancelled' : 'Active', v(b.total_paise), v(b.cash), v(b.upi), v(b.card), v(b.credit), v(Math.max(b.total_paise - b.cash - b.upi - b.card - b.credit, 0)), b.customer, b.mobile]);
+  }
+
+  // The summary. Money is counted on the day it changed hands (so it matches the cash drawer), which includes old dues and order advances.
+  const total = (list, key) => list.reduce((a, x) => a + x[key], 0);
+  const money = (table) => Object.fromEntries(db.prepare(`select method, sum(amount_paise) as n from ${table} where ${inRange('at')} group by method`).all(from, to).map((x) => [x.method, x.n]));
+  const got = money('payments'), paid = money('refunds');
+  const goods = lines.filter((l) => l.item_id);
+  const by = (key) => {
+    const m = new Map();
+    for (const l of lines) { if (l.type === 'Cancelled bill') continue; const k = key(l) || 'Not recorded'; const v = m.get(k) ?? { q: 0, amt: 0 }; v.q += l.item_id ? l.q : 0; v.amt += l.amt; m.set(k, v); }
+    return [...m].sort((a, b) => b[1].amt - a[1].amt).map(([k, v]) => [k, v.q, num100(v.amt)]);
+  };
+  const summary = [['Day sales', from === to ? from : `${from} to ${to}`], [],
+    ['Sales, after returns', num100(total(lines, 'amt'))], ['Pieces sold, after returns', total(goods, 'q')], ['Bills', billRows.filter((b) => b.status === 'active').length],
+    ['Cancelled bills', billRows.filter((b) => b.status === 'cancelled').length], [],
+    ['Money', 'Received', 'Refunded', 'Net'], ...[['Cash', 'cash'], ['UPI', 'upi'], ['Card', 'card']].map(([label, k]) => [label, num100(got[k] ?? 0), num100(paid[k] ?? 0), num100((got[k] ?? 0) - (paid[k] ?? 0))]), [],
+    ['Billed by', 'Pieces', 'Sales'], ...by((l) => l.who), [],
+    ['Category', 'Pieces', 'Sales'], ...by((l) => (l.item_id ? l.category : 'Stitching and other work'))];
+
+  const stock = [['Barcode', 'SKU', 'Item', 'Size', 'Colour', 'Sold in this period', 'Left now', 'Status']];
+  const seen = new Map();
+  for (const l of goods) { if (l.type === 'Cancelled bill') continue; const v = seen.get(l.item_id) ?? { ...l, sold: 0 }; v.sold += l.q; seen.set(l.item_id, v); }
+  for (const v of [...seen.values()].sort((a, b) => a.left_now - b.left_now)) {
+    const status = v.left_now <= 0 ? 'Sold out' : v.kind === 'variant' && v.left_now <= (v.low_at ?? 3) ? 'Low' : 'OK';
+    stock.push([v.barcode, v.sku ?? '', v.name, v.size ?? '', v.colour ?? '', v.sold, v.left_now, status]);
+  }
+
+  return { sheets: [
+    { name: 'Items sold', rows: items, textCols: [5, 6, 7, 19], widths: [11, 6, 11, 22, 12, 13, 18, 12, 30, 14, 8, 10, 5, 9, 9, 10, 6, 9, 16, 12] },
+    { name: 'Bills', rows: bills, textCols: [12], widths: [11, 6, 11, 12, 10, 10, 9, 9, 9, 11, 11, 16, 12] },
+    { name: 'Summary', rows: summary, widths: [28, 12, 12, 12] },
+    { name: 'Stock position', rows: stock, textCols: [0, 1], widths: [13, 18, 30, 8, 10, 16, 9, 10] },
+  ] };
+}

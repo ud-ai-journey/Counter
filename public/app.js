@@ -1378,6 +1378,8 @@ async function loadReport() {
     <div class="row muted" style="margin-top:6px"><span>${sw.overdue ? `<span class="low">${sw.overdue} overdue</span>` : 'None overdue'}</span><span>Advances held ${rp(sw.advances_held_paise)}</span></div>`) : '';
 
   const q = `from=${from}&to=${to}`;
+  const daySheet = sec('Day sales', `<p class="muted" style="margin-top:0">Every item sold in the dates chosen above, with its barcode and price, plus bills, totals and what is left in stock.</p>
+    <button class="primary" id="rpDaySales" type="button" data-from="${from}" data-to="${to}">Day sales (Excel)</button>`);
   const downloads = sec('Download for your accountant', `<p class="muted">Opens in Excel.</p>
     <div class="row" style="flex-wrap:wrap;gap:8px;justify-content:flex-start">
       <a href="api/reports/gst-summary.csv?${q}"><button class="ghost">GST summary</button></a>
@@ -1401,7 +1403,7 @@ async function loadReport() {
       ${pf.by_product.map((x) => trow([esc(x.name) + (x.partly_uncosted ? '<div class="low">some sales not counted: no cost</div>' : ''), x.units, `<span style="${x.profit_paise < 0 ? 'color:var(--bad)' : ''}">${rp(x.profit_paise)}</span>`, pct(x.margin_pct)])).join('')}</table></details>` : ''}
     ${pf.work_income_paise ? `<div class="row muted" style="margin-top:10px"><span>Stitching and embroidery income (before GST)</span><strong>${rp(pf.work_income_paise)}</strong></div><div class="muted">Not counted as profit: tailor and material costs are not recorded.</div>` : ''}
     <p class="muted">Before rent, salaries and other expenses. Cost is what you last paid for the item when it was sold.</p>`, 'Sales before GST minus what the goods cost');
-  $('rpBody').innerHTML = sales + profit + staff + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
+  $('rpBody').innerHTML = sales + daySheet + profit + staff + gst + money + daily + top + cats + dmg + stock + dues + stitch + downloads;
 }
 
 
@@ -2253,6 +2255,18 @@ function showScanTest() {
 $('stClear').onclick = () => { stEvents = []; clearTimeout(stTimer); $('stResult').innerHTML = '<div class="muted">Waiting for a scan…</div>'; };
 $('openScanTest').onclick = () => show('scantest');
 
+
+// ---- the day sales workbook (Reports)
+$('rpBody').addEventListener('click', async (e) => {
+  const b = e.target.closest('#rpDaySales'); if (!b) return;
+  b.disabled = true; msg($('rpMsg'), '');
+  try {
+    const { from, to } = b.dataset;
+    const { sheets } = await api(`api/reports/day-sales?from=${from}&to=${to}`);
+    downloadBytes(TilloXlsx.write(sheets), `tillo-sales-${from === to ? from : `${from}-to-${to}`}.xlsx`, XLSX_TYPE);
+  } catch (err) { msg($('rpMsg'), esc(err.message)); }
+  b.disabled = false;
+});
 
 // ---- export stock to Excel, and update prices and stock from the edited sheet
 $('imExport').onclick = async () => {
