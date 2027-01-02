@@ -76,9 +76,11 @@ export function pickForLabels(db, opts = {}) {
   return { items: rows.slice(0, LABEL_PICK_CAP).map((r) => ({ id: r.id, qty: r.qty })), capped: rows.length > LABEL_PICK_CAP, cap: LABEL_PICK_CAP };
 }
 
+const ALIVE = 'exists (select 1 from items x where x.product_id = p.id and x.active = 1)';
+
 // The numbers at the top of the Stock screen. Cheap: all of it is read from the items_stock index.
 export function stockTotals(db) {
-  const products = db.prepare('select count(*) as n from products').get().n;
+  const products = db.prepare(`select count(*) as n from products p where ${ALIVE}`).get().n;
   const pieces = db.prepare('select coalesce(sum(qty), 0) as n from items where active = 1 and qty > 0').get().n;
   const inStock = db.prepare('select count(distinct product_id) as n from items where active = 1 and qty > 0').get().n;
   return { products, pieces, sold_out: Math.max(products - inStock, 0) };
@@ -87,7 +89,8 @@ export function stockTotals(db) {
 // One page of products (not items): name, category, style code, price range, stock across all sizes, number of sizes. Tapping a card loads its sizes.
 export function listStock(db, opts = {}) {
   const o = clean(opts);
-  const where = [], args = [];
+  // a product whose sizes have all been deleted is not listed (it is only kept for its old bills)
+  const where = [ALIVE], args = [];
   const cat = categoryFilter(o.category, 'p'); if (cat) { where.push(cat.sql); args.push(...cat.args); }
   const m = itemMatch(o.q);
   if (m.any) { where.push(`p.id in (select i.product_id from items i where i.active = 1 and ${m.sql.join(' and ')})`); args.push(...m.args); }

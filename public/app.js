@@ -399,7 +399,7 @@ function productCard(p) {
     <div class="row muted" style="margin-top:6px"><span style="white-space:nowrap">${p.has_piece && p.sizes === 1 ? 'One piece' : `${p.sizes} size${p.sizes === 1 ? '' : 's'}`}</span><span>${state}</span></div>
     <div class="row" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="ghost" data-open="${p.id}">Show sizes</button>
       <button class="ghost" data-admin data-lowat="${p.id}" data-cur="${p.low_at ?? 3}">Low-stock number: ${p.low_at ?? 3}</button>
-      <button class="ghost" data-admin data-addsize="${p.id}" data-pname="${esc(p.name)}" data-style="${esc(p.style_code || '')}" data-piece="${p.has_piece ? 1 : 0}">+ Add a size</button></div>
+      <button class="ghost" data-admin data-addsize="${p.id}" data-pname="${esc(p.name)}" data-style="${esc(p.style_code || '')}" data-piece="${p.has_piece ? 1 : 0}">+ Add a size</button><button class="ghost" data-admin data-delprod="${p.id}" data-pname="${esc(p.name)}" style="color:var(--bad)">Delete product</button></div>
     <div class="sizes" hidden></div></div>`;
 }
 function variantRow(i) {
@@ -409,7 +409,7 @@ function variantRow(i) {
       <input type="number" min="1" max="200" value="${picked.get(i.id) ?? Math.max(i.qty, 1)}" style="width:80px" data-copies="${i.id}" aria-label="How many labels"></div>
     <div class="row" data-admin style="margin-top:6px;justify-content:flex-start;gap:8px;flex-wrap:wrap">
       ${i.kind === 'variant' ? `<button class="ghost" data-adj="${i.id}">Change stock</button>` : ''}
-      <button class="ghost" data-price="${i.id}" data-cur="${i.price}">Change price</button><button class="ghost" data-sku="${i.id}" data-cur="${esc(i.sku || '')}">Change SKU</button></div></div>`;
+      <button class="ghost" data-price="${i.id}" data-cur="${i.price}">Change price</button><button class="ghost" data-sku="${i.id}" data-cur="${esc(i.sku || '')}">Change SKU</button><button class="ghost" data-delitem="${i.id}" data-what="${esc(describe(i) || 'this item')}" style="color:var(--bad)">Delete</button></div></div>`;
 }
 async function openSizes(card) {
   const box = card.querySelector('.sizes'), btn = card.querySelector('[data-open]');
@@ -466,6 +466,14 @@ $('list').onclick = async (e) => {
       if (next === null || next.trim() === '') return;
       if (!(Number(next) > 0)) return alert('Enter the price as a number, more than zero.');
       await api(`api/items/${d.price}/price`, { method: 'PUT', body: { price: next.trim() } }); return refreshCard(card);
+    }
+    if (d.delitem || d.delprod) { // a wrong entry: gone for good if it was never sold or bought, otherwise only taken out of stock
+      const what = d.delitem ? `${d.what} of this product` : `"${d.pname}" with all its sizes`;
+      if (!confirm(`Delete ${what}?\n\nIf it was never sold or entered on a supplier bill, it is removed completely. Otherwise it leaves your stock, and old bills stay as they are. This cannot be undone.`)) return;
+      const r = await api(`api/${d.delitem ? 'items' : 'products'}/${d.delitem || d.delprod}/delete`, { method: 'POST', body: {} });
+      if (d.delitem) picked.delete(Number(d.delitem)); else picked.clear();
+      drawPickBar(); await loadStock();
+      return alert(r.hidden ? 'Removed from stock. It is still shown on the old bills it was part of.' : 'Deleted.');
     }
     if (d.lowat) { // the number this product turns orange at; sizes with this many or fewer (but not none) show "running low"
       const next = prompt('Tell me when the quantity is down to (0 to 10000)?', d.cur);

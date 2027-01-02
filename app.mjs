@@ -8,6 +8,7 @@ import * as reports from './reports.mjs';
 import * as logo from './logo.mjs';
 import * as catalog from './catalog.mjs';
 import * as stock from './stock.mjs';
+import * as remove from './remove.mjs';
 import * as taxes from './taxes.mjs';
 import * as receipts from './receipts.mjs';
 import * as imports from './import.mjs';
@@ -55,7 +56,7 @@ export function createApi(db) {
     listItems(opts = {}) { return stock.listItems(db, typeof opts === 'string' ? { q: opts } : opts); },
 
     lookup(code) {
-      const row = db.prepare(`${itemSelect} where i.barcode = ?`).get(String(code).trim());
+      const row = db.prepare(`${itemSelect} where i.barcode = ? and i.active = 1`).get(String(code).trim());
       if (!row) throw new Bad('No item has this barcode');
       return row;
     },
@@ -382,6 +383,8 @@ export function createApp(db, options = {}) {
     ['POST', /^\/api\/categories\/(\d+)\/raise-prices$/, 'admin', async (c) => taxes.raiseCategoryPrices(db, id(c.m), (await c.body()).percent), (c) => `Prices in category #${id(c.m)} changed: ${c.bodyText}`],
     ['GET', /^\/api\/style-code$/, 'admin', (c) => { const cat = catalog.resolveCategory(db, { category_id: c.url.searchParams.get('category_id') || undefined }); return { style_code: catalog.suggestStyleCode(db, cat?.prefix || 'ITM') }; }],
     ['PUT', /^\/api\/products\/(\d+)$/, 'admin', async (c) => api.updateProduct(id(c.m), await c.body()), (c) => `Product #${id(c.m)} changed: ${c.bodyText}`],
+    ['POST', /^\/api\/items\/(\d+)\/delete$/, 'admin', (c) => remove.removeItem(db, id(c.m)), (c, r) => `Deleted "${r.name}" (barcode ${r.barcode})${r.hidden ? ', kept on its old bills' : ''}`],
+    ['POST', /^\/api\/products\/(\d+)\/delete$/, 'admin', (c) => remove.removeProduct(db, id(c.m)), (c, r) => `Deleted product "${r.name}": ${r.deleted + r.hidden} size(s)${r.hidden ? `, ${r.hidden} kept on old bills` : ''}`],
     ['POST', /^\/api\/products\/(\d+)\/items$/, 'admin', async (c) => [201, api.addItems(id(c.m), await c.body())], (c, r) => `Added ${r.length} size${r.length === 1 ? '' : 's'} to "${r[0]?.name}"`],
     ['PUT', /^\/api\/items\/(\d+)\/sku$/, 'admin', async (c) => api.setSku(id(c.m), await c.body()), (c) => `SKU changed on item #${id(c.m)}: ${c.bodyText}`],
     ['POST', /^\/api\/categories$/, 'admin', async (c) => [201, catalog.createCategory(db, await c.body())], (c, r) => `Added category ${r.name}`],
